@@ -10,9 +10,9 @@
 //! `results`), `--plots DIR` for plots (default `plots`) and `--baseline FILE`
 //! (default `results/baseline.csv`).
 //!
-//! The comparison is also available on its own as `compare`.
+//! The comparison is also available on its own as `compare`. See `--help`.
 use better_n_better_n_body::{
-    cli::Args,
+    cli::{self, Args},
     eval::{
         report,
         results::{DEFAULT_BASELINE, Results},
@@ -51,6 +51,25 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    cli::help_if_asked(|| {
+        format!(
+            "better-n-better-n-body: sweep every method, save the run, and compare it with
+the baseline. Takes about 20 minutes with the defaults; for a quick look use
+--ns 10000,100000 --steps 1 --repeats 1.
+
+Usage: cargo run --release -- [OPTIONS]
+
+Options:
+  --set-baseline     save this run as the baseline instead of comparing
+  --baseline FILE    baseline file (default {DEFAULT_BASELINE})
+  --out DIR          results directory (default results)
+  --plots DIR        plots directory (default plots)
+{}
+{}",
+            sweep::sweep_options(),
+            cli::HELP_OPTION
+        )
+    });
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);

@@ -23,6 +23,23 @@ use std::{fmt::Debug, str::FromStr, time::Instant};
 /// The default values of N: a 1-2-5 series, three per decade, so the time-against-N
 /// curves bend gradually instead of showing only a few corners.
 const DEFAULT_NS: &str = "1000,2000,5000,10000,20000,50000,100000";
+const DEFAULT_THETAS: &str = "0.3,0.5,0.7,1.0";
+const DEFAULT_ORDERS: &str = "2,4,6,8";
+const DEFAULT_REPEATS: usize = 3;
+const DEFAULT_STEPS: usize = 3;
+
+/// The sweep options, for the help text. The defaults are the real ones.
+pub fn sweep_options() -> String {
+    format!(
+        "  --ns LIST          values of N (default {DEFAULT_NS})
+  --thetas LIST      Barnes-Hut opening angles (default {DEFAULT_THETAS})
+  --orders LIST      FMM expansion orders (default {DEFAULT_ORDERS})
+  --repeats R        runs per configuration; the median is kept (default {DEFAULT_REPEATS})
+  --steps K          time steps per run (default {DEFAULT_STEPS})
+  --dt DT            time step size (default 0.1)
+  --seed S           random seed (default 0)"
+    )
+}
 
 /// What to sweep over.
 pub struct SweepConfig {
@@ -43,10 +60,10 @@ impl SweepConfig {
         SweepConfig {
             base: args.problem(),
             ns: list(args, "ns", DEFAULT_NS),
-            thetas: list(args, "thetas", "0.3,0.5,0.7,1.0"),
-            orders: list(args, "orders", "2,4,6,8"),
-            repeats: args.get::<usize>("repeats", 3).max(1),
-            steps: args.get::<usize>("steps", 3).max(1),
+            thetas: list(args, "thetas", DEFAULT_THETAS),
+            orders: list(args, "orders", DEFAULT_ORDERS),
+            repeats: args.get::<usize>("repeats", DEFAULT_REPEATS).max(1),
+            steps: args.get::<usize>("steps", DEFAULT_STEPS).max(1),
         }
     }
 
@@ -381,6 +398,19 @@ mod tests {
             "{ns:?}"
         );
         assert_eq!((ns[0], *ns.last().unwrap()), (1000, 100_000));
+    }
+
+    #[test]
+    fn the_sweep_help_lists_the_real_defaults() {
+        let help = sweep_options();
+        let config = SweepConfig::from_args(&Args::parse(std::iter::empty()));
+        for default in [DEFAULT_NS, DEFAULT_THETAS, DEFAULT_ORDERS] {
+            assert!(help.contains(default), "{default} missing from the help");
+        }
+        assert!(help.contains(&format!("(default {})", config.repeats)));
+        assert!(help.contains(&format!("(default {})", config.steps)));
+        assert!(help.contains(&format!("(default {})", config.base.dt)));
+        assert!(help.contains(&format!("(default {})", config.base.seed)));
     }
 
     #[test]

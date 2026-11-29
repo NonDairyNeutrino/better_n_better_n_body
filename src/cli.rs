@@ -18,6 +18,33 @@ pub struct Problem {
     pub half_width: f64,
 }
 
+/// The options every single-run binary takes, for the help text. The defaults
+/// here must match [`Args::problem`].
+pub const PROBLEM_OPTIONS: &str = "  --n N              number of bodies (default 100000)
+  --seed S           random seed (default 0)
+  --dt DT            time step (default 0.1)
+  --total-time T     simulated time (default 1.0)
+  --half-width W     half-width of the cube the bodies fill (default 1.0)";
+
+/// The last line of every help text.
+pub const HELP_OPTION: &str = "  -h, --help         show this help and exit";
+
+/// Whether `args` ask for help: `--help` or `-h` anywhere.
+pub fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
+}
+
+/// If the process was started with `--help` or `-h`, prints `usage()` and exits
+/// successfully. Call this before parsing, so help works even when the rest of
+/// the command line is not valid.
+pub fn help_if_asked(usage: impl FnOnce() -> String) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if wants_help(&args) {
+        println!("{}", usage());
+        std::process::exit(0);
+    }
+}
+
 /// Parsed `--key value` pairs.
 pub struct Args(HashMap<String, String>);
 
@@ -98,6 +125,41 @@ mod tests {
 
     fn args(list: &[&str]) -> Args {
         Args::parse(list.iter().map(|s| s.to_string()))
+    }
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn help_is_asked_for_by_either_spelling_anywhere() {
+        assert!(wants_help(&strings(&["--help"])));
+        assert!(wants_help(&strings(&["-h"])));
+        assert!(wants_help(&strings(&["--n", "5", "--help"])));
+    }
+
+    #[test]
+    fn ordinary_arguments_do_not_ask_for_help() {
+        assert!(!wants_help(&strings(&[])));
+        assert!(!wants_help(&strings(&["--n", "5", "--set-baseline"])));
+        assert!(!wants_help(&strings(&["--helpful", "x"])));
+    }
+
+    #[test]
+    fn the_documented_defaults_are_the_real_ones() {
+        let p = args(&[]).problem();
+        for expected in [
+            format!("(default {})", p.n),
+            format!("(default {})", p.seed),
+            format!("(default {})", p.dt),
+            format!("(default {:.1})", p.total_time),
+            format!("(default {:.1})", p.half_width),
+        ] {
+            assert!(
+                PROBLEM_OPTIONS.contains(&expected),
+                "{expected} not in help"
+            );
+        }
     }
 
     #[test]

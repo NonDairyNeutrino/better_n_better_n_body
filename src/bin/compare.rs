@@ -4,10 +4,13 @@
 //! - `compare NEW.csv`: compare against the default baseline, `results/baseline.csv`.
 //! - `compare BASELINE.csv NEW.csv`: compare two named files.
 //!
-//! Plots go to `--out` (default `plots`). See [`better_n_better_n_body::eval::report`].
-use better_n_better_n_body::eval::{
-    report,
-    results::{DEFAULT_BASELINE, Results},
+//! Plots go to `--out` (default `plots`). See `compare --help`. See [`better_n_better_n_body::eval::report`].
+use better_n_better_n_body::{
+    cli,
+    eval::{
+        report,
+        results::{DEFAULT_BASELINE, Results},
+    },
 };
 
 fn run() -> Result<(), String> {
@@ -30,6 +33,21 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    cli::help_if_asked(|| {
+        format!(
+            "compare: compare a new saved run with a baseline, print the tables, and draw plots.
+
+Usage: compare [OPTIONS] [BASELINE.csv] NEW.csv
+
+With one file, NEW.csv is compared against {DEFAULT_BASELINE}.
+With two, the first is the baseline.
+
+Options:
+  --out DIR          plots directory (default plots)
+{}",
+            cli::HELP_OPTION
+        )
+    });
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);

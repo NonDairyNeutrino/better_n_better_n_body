@@ -24,7 +24,7 @@ cargo run --release -- --set-baseline      # sweep and save the run as the new b
 cargo test                                 # unit tests, including accuracy against direct summation
 ```
 
-Always use `--release`. The single-run binaries are `direct`, `bh --theta 0.5` and `fmm --order 4` (all take `--n`, `--seed`, `--dt`, `--total-time`; `n` defaults to 100000). `bench` runs the sweep without comparing.
+Always use `--release`. The single-run binaries are `direct`, `bh --theta 0.5` and `fmm --order 4` (all take `--n`, `--seed`, `--dt`, `--total-time`; `n` defaults to 100000). `bench` runs the sweep without comparing. Every binary, including the default command, answers `--help` with its options and defaults.
 
 ### Measuring a change
 
