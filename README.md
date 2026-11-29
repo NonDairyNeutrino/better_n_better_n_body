@@ -28,7 +28,7 @@ Each time step has four stages:
 3. Across: one traversal of the tree. Cells that are far enough apart convert their description into a field over the other cell (M2L), and near leaves sum their bodies directly (P2P).
 4. Down: each cell passes its field to its children (L2L), and each body reads its acceleration from its leaf's field (L2P).
 
-The accuracy knob is the expansion order `p` (the `order` argument of `fmm::simulate`). A higher order is slower and more accurate. Two constants in `src/fmm/tree.rs` also matter: `MAX_LEAF_BODIES` (64) and `THETA` (0.5, how far apart two cells must be, compared with their size, for the far-field conversion to be used).
+The accuracy knob is the expansion order `p` (the `order` argument of `fmm::simulate`). A higher order is slower and more accurate. Two constants in `src/fmm/tree.rs` also matter: `MAX_LEAF_BODIES` (64) and `SEPARATION` (1.0, how wide the gap between two cells must be, in units of the sum of their half-widths, for the far-field conversion to be used; 1.0 means "not adjacent"). Cells that touch are always summed directly, so a loose rule needs a higher order to reach the same accuracy.
 
 See `src/fmm.rs` and `src/fmm/`. For the idea in everyday terms see `src/fmm/README.md`, and for the physics in words, with no equations, see `src/fmm/PHYSICS.md` and `PHYSICS.md`.
 

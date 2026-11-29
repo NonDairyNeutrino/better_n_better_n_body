@@ -241,24 +241,33 @@ impl<'a> FmmTree<'a> {
     }
 }
 
-/// How far apart two cells must be, compared with their size, to count as well
-/// separated. Smaller is more accurate and slower, since fewer pairs qualify.
-const THETA: f64 = 0.5;
+/// How wide the gap between two cells must be, measured in units of the sum of
+/// their half-widths, to count as well separated.
+///
+/// At `1.0` the rule is "not adjacent": cells that touch, even at a corner, are
+/// near, and everything else is far. Larger values demand a wider gap, which is
+/// more accurate and slower, since fewer pairs qualify.
+const SEPARATION: f64 = 1.0;
 
 /// Whether two cells are far enough apart for the multipole-to-local conversion.
 ///
-/// A cube of half-width `hw` fits inside a sphere of radius `sqrt(3) * hw`, so
-/// the test is: the two bounding spheres' radii added together must be less than
-/// `THETA` times the distance between the centers.
+/// Two cubes overlap or touch when, on every axis, their centers are no farther
+/// apart than the sum of the half-widths. So the cells are well separated when
+/// some axis has center distance greater than `SEPARATION` times that sum.
+///
+/// The test allows a relative slack of `1e-9`: centers come from repeated
+/// halving, so for touching cells the center distance can exceed the sum of the
+/// half-widths by a rounding error. Without the slack such a pair would be
+/// counted as far and converted, which gives a large error that does not shrink
+/// with the order.
 fn well_separated(target: &System, source: &System) -> bool {
-    let dist2: f64 = target
-        .center
-        .iter()
-        .zip(source.center)
-        .map(|(t, s)| (t - s).powi(2))
-        .sum::<f64>();
-
-    3.0_f64 * (target.hw + source.hw).powi(2) < THETA.powi(2) * dist2
+    let reach: f64 = target.hw + source.hw;
+    for (t, s) in target.center.iter().zip(source.center) {
+        if (t - s).abs() > SEPARATION * reach * (1.0 + 1e-9) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The position of `body` within `bodies`, found from its memory address.
@@ -954,7 +963,8 @@ mod tests {
                 for (t, s) in &far {
                     if std::ptr::eq(*t, node) {
                         let shift: Vec3 = from_fn(|i| t.system.center[i] - s.system.center[i]);
-                        want += &multipole_to_local(&s.mass_distribution, shift, &M2LScalings::new(p));
+                        want +=
+                            &multipole_to_local(&s.mass_distribution, shift, &M2LScalings::new(p));
                     }
                 }
                 let got = node.external_potential.borrow();
@@ -1140,55 +1150,94 @@ mod tests {
 
     // ======================================================= well_separated
 
-    // Cells of half-width a and b count as far apart when
-    //   3 (a + b)^2 < THETA^2 * distance^2,
-    // that is, when the distance exceeds sqrt(3) (a + b) / THETA. With THETA = 0.5
-    // that is 6.93 for two unit cells and 5.20 for half-widths 1 and 0.5.
+    // Cells of half-width a and b touch when, on every axis, their centers are
+    // at most a + b apart. They count as far apart when some axis has center
+    // distance greater than SEPARATION * (a + b). The tests are written in terms
+    // of `threshold`, so they hold for any SEPARATION of at least 1.
 
     fn cell(x: f64, y: f64, z: f64, hw: f64) -> System<'static> {
         System::new([x, y, z], hw)
     }
 
+    /// The center distance along one axis beyond which two cells are far apart.
+    fn threshold(a_hw: f64, b_hw: f64) -> f64 {
+        SEPARATION * (a_hw + b_hw)
+    }
+
     #[test]
     fn two_unit_cells_are_far_just_beyond_the_threshold_and_near_just_inside_it() {
         let a = cell(0.0, 0.0, 0.0, 1.0);
-        assert!(!well_separated(&a, &cell(6.9, 0.0, 0.0, 1.0)));
-        assert!(well_separated(&a, &cell(7.0, 0.0, 0.0, 1.0)));
+        let t = threshold(1.0, 1.0);
+        assert!(!well_separated(&a, &cell(t * 0.99, 0.0, 0.0, 1.0)));
+        assert!(well_separated(&a, &cell(t * 1.01, 0.0, 0.0, 1.0)));
     }
 
     #[test]
-    fn the_threshold_scales_with_the_sum_of_the_half_widths_not_their_squares() {
+    fn the_threshold_scales_with_the_sum_of_the_half_widths() {
         let a = cell(0.0, 0.0, 0.0, 1.0);
-        // threshold sqrt(3) * 1.5 / 0.5 = 5.196
-        assert!(!well_separated(&a, &cell(5.1, 0.0, 0.0, 0.5)));
-        assert!(well_separated(&a, &cell(5.3, 0.0, 0.0, 0.5)));
+        let t = threshold(1.0, 0.5);
+        assert!(!well_separated(&a, &cell(t * 0.99, 0.0, 0.0, 0.5)));
+        assert!(well_separated(&a, &cell(t * 1.01, 0.0, 0.0, 0.5)));
     }
 
     #[test]
-    fn only_the_distance_between_centers_matters_not_the_direction() {
+    fn a_gap_on_any_single_axis_is_enough_whatever_the_other_axes_do() {
+        let t = threshold(1.0, 1.0);
+        let (near, far) = (t * 0.99, t * 1.01);
         let a = cell(1.0, -2.0, 0.5, 1.0);
-        let along_x = cell(1.0 + 7.0, -2.0, 0.5, 1.0);
-        let diagonal = cell(
-            1.0 + 7.0 / 3.0_f64.sqrt(),
-            -2.0 + 7.0 / 3.0_f64.sqrt(),
-            0.5 + 7.0 / 3.0_f64.sqrt(),
-            1.0,
-        );
-        assert!(well_separated(&a, &along_x));
-        assert!(well_separated(&a, &diagonal));
-        let near_diagonal = cell(
-            1.0 + 6.9 / 3.0_f64.sqrt(),
-            -2.0 + 6.9 / 3.0_f64.sqrt(),
-            0.5 + 6.9 / 3.0_f64.sqrt(),
-            1.0,
-        );
-        assert!(!well_separated(&a, &near_diagonal));
+        for sign in [1.0, -1.0] {
+            // far on exactly one axis, overlapping on the other two
+            assert!(well_separated(&a, &cell(1.0 + sign * far, -2.0, 0.5, 1.0)));
+            assert!(well_separated(&a, &cell(1.0, -2.0 + sign * far, 0.5, 1.0)));
+            assert!(well_separated(&a, &cell(1.0, -2.0, 0.5 + sign * far, 1.0)));
+            // far on one axis and just inside on the others
+            assert!(well_separated(
+                &a,
+                &cell(1.0 + sign * far, -2.0 + near, 0.5 - near, 1.0)
+            ));
+            // just inside on every axis
+            assert!(!well_separated(
+                &a,
+                &cell(1.0 + sign * near, -2.0 + near, 0.5 - sign * near, 1.0)
+            ));
+        }
+    }
+
+    #[test]
+    fn touching_cells_are_near_whether_they_share_a_face_an_edge_or_a_corner() {
+        // Only meaningful for the "not adjacent" rule.
+        let a = cell(0.0, 0.0, 0.0, 1.0);
+        for offset in [
+            [2.0, 0.0, 0.0],
+            [2.0, 2.0, 0.0],
+            [2.0, 2.0, 2.0],
+            [0.0, -2.0, 2.0],
+        ] {
+            let b = cell(offset[0], offset[1], offset[2], 1.0);
+            assert_eq!(well_separated(&a, &b), SEPARATION < 1.0, "{offset:?}");
+        }
+    }
+
+    #[test]
+    fn a_cell_is_near_a_touching_cell_of_a_different_size() {
+        // A unit cell and a half-size cell sharing a face, shifted along that face.
+        let big = cell(0.0, 0.0, 0.0, 1.0);
+        let small = cell(1.5, 0.5, -0.5, 0.5);
+        assert_eq!(well_separated(&big, &small), SEPARATION < 1.0);
     }
 
     #[test]
     fn well_separated_is_symmetric() {
         let a = cell(0.0, 0.0, 0.0, 1.0);
-        for (x, hw) in [(5.1, 0.5), (5.3, 0.5), (6.9, 1.0), (7.0, 1.0), (3.0, 0.1)] {
+        let t = threshold(1.0, 0.5);
+        let u = threshold(1.0, 1.0);
+        for (x, hw) in [
+            (t * 0.99, 0.5),
+            (t * 1.01, 0.5),
+            (u * 0.99, 1.0),
+            (u * 1.01, 1.0),
+            (3.0, 0.1),
+        ] {
             let b = cell(x, 0.0, 0.0, hw);
             assert_eq!(well_separated(&a, &b), well_separated(&b, &a), "x = {x}");
         }
@@ -1198,6 +1247,64 @@ mod tests {
     fn a_cell_is_never_well_separated_from_itself() {
         let a = cell(0.3, 0.2, -0.1, 0.5);
         assert!(!well_separated(&a, &cell(0.3, 0.2, -0.1, 0.5)));
+    }
+
+    /// Every cell in the tree, the root included.
+    fn all_cells<'t, 'a>(tree: &'t FmmTree<'a>) -> Vec<&'t FmmTree<'a>> {
+        let mut out = vec![tree];
+        for child in &tree.children {
+            out.extend(all_cells(child));
+        }
+        out
+    }
+
+    #[test]
+    fn cells_that_touch_in_a_real_tree_are_never_counted_as_far_despite_rounding() {
+        // Centers come from repeated halving of an arbitrary box, so touching
+        // cells are only touching up to rounding. The slack in `well_separated`
+        // must absorb it.
+        let bodies = random_bodies(77, 3000);
+        let tree = production_tree_of(&bodies, 1);
+        let cells = all_cells(&tree);
+        let mut touching = 0;
+        for a in &cells {
+            for b in &cells {
+                let same_size = (a.system.hw - b.system.hw).abs() < 1e-12 * a.system.hw;
+                let reach = a.system.hw + b.system.hw;
+                let gaps_ok = (0..3).all(|i| {
+                    (a.system.center[i] - b.system.center[i]).abs() < reach * (1.0 + 1e-6)
+                });
+                if same_size && gaps_ok {
+                    touching += 1;
+                    assert!(
+                        !well_separated(&a.system, &b.system),
+                        "{:?} {:?}",
+                        a.system.center,
+                        b.system.center
+                    );
+                }
+            }
+        }
+        assert!(
+            touching > cells.len(),
+            "the tree was too shallow to test anything"
+        );
+    }
+
+    #[test]
+    fn with_the_not_adjacent_rule_a_cell_converts_with_at_most_189_others() {
+        // The standard interaction list: children of the parent's neighbours that
+        // are not themselves neighbours, 6^3 - 3^3 = 189.
+        if SEPARATION != 1.0 {
+            return;
+        }
+        let bodies = random_bodies(78, 6000);
+        let tree = production_tree_of(&bodies, 1);
+        let (far, _) = expected_pairs(&tree);
+        for cell in all_cells(&tree) {
+            let count = far.iter().filter(|(t, _)| std::ptr::eq(*t, cell)).count();
+            assert!(count <= 189, "a cell converts with {count} others");
+        }
     }
 
     // ===================================================== accelerations

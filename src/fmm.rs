@@ -185,7 +185,7 @@ mod tests {
     // ------------------------------------------------------------- approximate
 
     // The bounds below are about twice the worst error seen over several seeds
-    // (1.4e-2, 2.8e-3, 5.7e-4, 1.1e-4 for p = 1..4), so they catch a real loss of
+    // (1.3e-1, 3.0e-2, 9.3e-3, 4.2e-3 for p = 1..4, with the "not adjacent" rule), so they catch a real loss of
     // accuracy without failing on a different random fixture. The reference is
     // Newton's law summed over every pair.
 
@@ -193,7 +193,7 @@ mod tests {
     fn the_error_against_newton_stays_within_a_bound_at_each_order() {
         let bodies = at_rest(1500, 21);
         let want = newton(&bodies);
-        for (p, bound) in [(1, 3e-2), (2, 6e-3), (3, 1.2e-3), (4, 2.5e-4)] {
+        for (p, bound) in [(1, 2.6e-1), (2, 6e-2), (3, 1.9e-2), (4, 8.5e-3)] {
             let err = relative_error(&fmm_accelerations(&bodies, p), &want);
             assert!(err < bound, "p = {p}: error {err:.3e} exceeds {bound:.1e}");
         }
