@@ -55,6 +55,18 @@ cargo run --release --bin compare -- results/*.csv    # writes plots/*.svg
 
 `compare` reads any number of those CSVs and draws log-log plots: time against N for each method, and error against time at each N. Pass several files to compare commits. The error plot is the one to read: at the same error, the lower curve is the faster method.
 
+### Profiling
+
+Because each method is its own binary, a profile shows only that method. Use [`cargo flamegraph`](https://github.com/flamegraph-rs/flamegraph) (`cargo install flamegraph`; it needs `perf` on Linux):
+
+```sh
+CARGO_PROFILE_RELEASE_DEBUG=true cargo flamegraph --bin fmm -o fmm.svg -- --order 4 --n 100000
+```
+
+Everything after `--` goes to the program, so the options are the same as for running it directly. Open `fmm.svg` in a browser: wider boxes are where more time is spent, and you can click a box to zoom in. The environment variable adds debug symbols to the release build so the boxes carry function names. It does not change the optimizations, but it does rebuild, so the first run is slow. Swap `--bin fmm` for `--bin bh` or `--bin direct` to profile the others.
+
+Two things to know. `perf` writes a large `perf.data` file (hundreds of MB at N = 100,000) into the current directory, which is git-ignored and safe to delete. And the generated bodies are part of the run, so for short profiles use a larger `--n` or more steps (`--total-time`) so the simulation dominates over setup. The compiler inlines small functions into their callers, so the operators (`p2p`, `m2l` and so on) may appear merged into the traversal that calls them.
+
 ### With Docker
 
 Each [release](https://github.com/NonDairyNeutrino/better_n_better_n_body/releases) publishes a container image, so you can run the benchmark without installing Rust:

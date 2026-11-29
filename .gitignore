@@ -28,3 +28,8 @@ rustc-ice-*.txt
 
 /target
 plots/
+
+# Profiling output
+perf.data
+perf.data.old
+flamegraph.svg
