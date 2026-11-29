@@ -25,9 +25,13 @@ use std::{
 };
 
 /// A time change smaller than this is called noise even if the ranges of the
-/// repeats do not overlap. Running identical code twice on a laptop with the
-/// `powersave` governor moved timings by up to about 7%, well outside the
-/// run-to-run spread of 3 repeats, because the whole run drifts together.
+/// repeats do not overlap. Running identical code twice back to back on a laptop
+/// with the `powersave` governor moved timings by up to about 7%, well outside
+/// the run-to-run spread of 3 repeats, because the whole run drifts together.
+///
+/// Two long sweeps recorded a while apart did much worse: up to about 57%, with
+/// the direct-sum control moving the same way. The floor cannot catch that, which
+/// is why [`control_drift`] checks the control and warns.
 const NOISE_FLOOR: f64 = 0.10;
 
 struct Series {
@@ -177,6 +181,42 @@ fn warn_if_runs_differ(base: &Results, new: &Results) -> bool {
     !diffs.is_empty()
 }
 
+/// The slowest and fastest speedup of the direct sum, which is the control: its
+/// code did not change, so any speedup other than 1 is the machine, not the code.
+/// `None` if the direct sum is not in both runs.
+fn control_drift(base: &Results, new: &Results) -> Option<(f64, f64)> {
+    let all = ratios(base, new, speedup);
+    let points = all.get(&("direct".to_string(), 0.0_f64.to_bits()))?;
+    Some(
+        points
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), &(_, r)| {
+                (lo.min(r), hi.max(r))
+            }),
+    )
+}
+
+/// Warns if the control moved by more than [`NOISE_FLOOR`], because then the
+/// machine behaved differently in the two runs and smaller changes mean nothing.
+fn warn_if_control_moved(base: &Results, new: &Results) -> bool {
+    let Some((lo, hi)) = control_drift(base, new) else {
+        return false;
+    };
+    let moved = hi > 1.0 + NOISE_FLOOR || lo < 1.0 / (1.0 + NOISE_FLOOR);
+    if moved {
+        eprintln!(
+            "warning: the direct-sum control did not change, yet its speedup ranged from {lo:.2} to {hi:.2}."
+        );
+        eprintln!(
+            "warning: the machine behaved differently in the two runs (temperature, CPU clock, other load),"
+        );
+        eprintln!(
+            "warning: so treat any change in the tables and plots that is not well beyond that range as noise."
+        );
+    }
+    moved
+}
+
 /// Whether the time change from `b` to `n` is real: the ranges of the repeats
 /// must not overlap and the change must exceed [`NOISE_FLOOR`].
 fn verdict(b: &Row, n: &Row) -> &'static str {
@@ -313,9 +353,16 @@ fn print_equal_error(base: &Results, new: &Results) {
 pub fn compare(base: &Results, new: &Results, out: &str) -> Result<(), String> {
     fs::create_dir_all(out).map_err(|e| format!("cannot create {out}: {e}"))?;
     let runs_differ = warn_if_runs_differ(base, new);
+    let control_moved = warn_if_control_moved(base, new);
     print_summary(base, new);
     print_equal_error(base, new);
-    let caveat = if runs_differ { " (runs differ!)" } else { "" };
+    let caveat = if runs_differ {
+        " (runs differ!)"
+    } else if control_moved {
+        " (timing drift!)"
+    } else {
+        ""
+    };
 
     let speedup_map = ratios(base, new, speedup);
     let error_ratio_map = ratios(base, new, error_ratio);
@@ -503,6 +550,60 @@ mod tests {
     fn identical_runs_are_noise() {
         let b = row("fmm", 4.0, 100, 10.0, 0.0, 1e-3);
         assert_eq!(verdict(&b, &b), "within noise");
+    }
+
+    // ---- the control
+
+    fn control_runs(ratios: &[(usize, f64)]) -> (Results, Results) {
+        let base = results(
+            &[],
+            ratios
+                .iter()
+                .map(|&(n, _)| row("direct", 0.0, n, 100.0, 0.0, 0.0))
+                .collect(),
+        );
+        let new = results(
+            &[],
+            ratios
+                .iter()
+                .map(|&(n, r)| row("direct", 0.0, n, 100.0 / r, 0.0, 0.0))
+                .collect(),
+        );
+        (base, new)
+    }
+
+    #[test]
+    fn the_control_drift_is_its_slowest_and_fastest_speedup() {
+        let (base, new) = control_runs(&[(100, 1.5), (1000, 1.0), (10000, 0.8)]);
+        let (lo, hi) = control_drift(&base, &new).unwrap();
+        assert!(
+            (lo - 0.8).abs() < 1e-12 && (hi - 1.5).abs() < 1e-12,
+            "{lo} {hi}"
+        );
+    }
+
+    #[test]
+    fn a_control_that_moved_past_the_noise_floor_triggers_the_warning() {
+        let (base, new) = control_runs(&[(100, 1.4), (1000, 1.0)]);
+        assert!(warn_if_control_moved(&base, &new));
+        let (base, new) = control_runs(&[(100, 0.8), (1000, 1.0)]);
+        assert!(
+            warn_if_control_moved(&base, &new),
+            "slower must trigger too"
+        );
+    }
+
+    #[test]
+    fn a_steady_control_does_not_trigger_the_warning() {
+        let (base, new) = control_runs(&[(100, 1.05), (1000, 0.97), (10000, 1.0)]);
+        assert!(!warn_if_control_moved(&base, &new));
+    }
+
+    #[test]
+    fn no_direct_rows_means_no_control_and_no_warning() {
+        let r = results(&[], vec![row("bh", 0.5, 100, 1.0, 0.0, 1e-3)]);
+        assert_eq!(control_drift(&r, &r), None);
+        assert!(!warn_if_control_moved(&r, &r));
     }
 
     // ---- header differences
