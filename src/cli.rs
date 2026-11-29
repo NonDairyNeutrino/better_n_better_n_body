@@ -2,7 +2,7 @@
 //!
 //! Every binary takes the same problem description (`--n`, `--seed`, `--dt`,
 //! `--total-time`, `--half-width`) plus its own method parameter. Parsing is by
-//! hand to keep the crate dependency-free.
+//! hand to keep the crate small. A `--flag` with no value reads as `true`.
 
 use crate::shared::{Body, RNG};
 use std::{collections::HashMap, str::FromStr, time::Instant};
@@ -22,19 +22,20 @@ pub struct Problem {
 pub struct Args(HashMap<String, String>);
 
 impl Args {
-    /// Reads `--key value` pairs from the process arguments.
+    /// Reads `--key value` pairs (or bare `--flag`s) from the process arguments.
     ///
     /// Panics with a usage hint on a malformed command line.
     pub fn from_env() -> Args {
         let mut map: HashMap<String, String> = HashMap::new();
-        let mut it = std::env::args().skip(1);
+        let mut it = std::env::args().skip(1).peekable();
         while let Some(key) = it.next() {
             let key: &str = key
                 .strip_prefix("--")
                 .unwrap_or_else(|| panic!("expected --key, got `{key}`"));
-            let value: String = it
-                .next()
-                .unwrap_or_else(|| panic!("missing value for --{key}"));
+            let value: String = match it.peek() {
+                Some(next) if !next.starts_with("--") => it.next().unwrap(),
+                _ => "true".to_string(),
+            };
             map.insert(key.to_string(), value);
         }
         Args(map)

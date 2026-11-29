@@ -19,5 +19,6 @@
 pub mod barnes_hut;
 pub mod cli;
 pub mod direct;
+pub mod eval;
 pub mod fmm;
 pub mod shared;

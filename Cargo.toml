@@ -6,6 +6,7 @@ description = "A showcase of better and better algorithms for gravitational N-bo
 license = "GPL-3.0-only"
 repository = "https://github.com/NonDairyNeutrino/better_n_better_n_body"
 readme = "README.md"
+default-run = "better-n-better-n-body"
 
 [dependencies]
 plotters = { version = "0.3.7", default-features = false, features = ["svg_backend", "line_series", "point_series"] }
