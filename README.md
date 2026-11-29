@@ -35,25 +35,42 @@ See `src/fmm.rs` and `src/fmm/`. For the idea in everyday terms see `src/fmm/REA
 ## Running
 
 ```sh
-cargo build --release
-./target/release/direct                    # direct summation, one run
-./target/release/bh  --theta 0.5           # Barnes-Hut at opening angle 0.5
-./target/release/fmm --order 4             # FMM at expansion order 4
+cargo run --release                        # sweep every method, save the run, compare with the baseline
+cargo run --release -- --set-baseline      # sweep and save the run as the new baseline
 cargo test                                 # unit tests, FMM and Barnes-Hut accuracy against direct summation
 ```
 
-Each method is its own binary, so you can run it, time it or profile it alone. They all take the same problem options: `--n` (default 100000), `--seed` (0), `--dt` (0.1) and `--total-time` (1.0). Use `--release`: debug builds are far too slow to say anything meaningful about performance.
+Use `--release`: debug builds are far too slow to say anything meaningful about performance.
 
-### Comparing methods
+### Measuring a change
+
+The default command is the whole analysis. It times every method over a range of N and parameters (`--ns`, `--thetas`, `--orders`, `--repeats`, default 3), measures each method's error against a **full direct sum over every body**, and saves the run as `results/<commit>.csv`. Direct summation at N = 100,000 dominates the runtime, so the default sweep takes about 5 minutes.
+
+The saved file records the commit (with `-dirty` if the tree had uncommitted changes) and the machine: CPU, cores, memory, CPU governor, OS and build profile. Timings from different machines or builds are not comparable, and the comparison warns if they differ. Note the governor: `powersave` lets the clock drift, which adds noise.
+
+The **baseline** is the saved "before": `results/baseline.csv`, the measurements of the code as it stood before the change you are testing. The workflow is:
+
+1. On the unchanged code, run `cargo run --release -- --set-baseline`.
+2. Make your change and run `cargo run --release`. It prints a table and writes plots to `plots/`.
+3. If you keep the change, run `--set-baseline` again so the next change is measured against it.
+
+Only `results/baseline.csv` is tracked in git; the per-commit files are local. To compare saved files without re-running the sweep:
 
 ```sh
-cargo run --release --bin bench                       # sweep; writes results/<commit>.csv
-cargo run --release --bin compare -- results/*.csv    # writes plots/*.svg
+cargo run --release --bin compare -- results/abc1234.csv                 # against results/baseline.csv
+cargo run --release --bin compare -- results/old.csv results/new.csv     # two named files
 ```
 
-`bench` times one full time step of every method over a range of N and parameters (`--ns`, `--thetas`, `--orders`, `--repeats`, `--out`). It also measures each method's error against a **full direct sum over every body**, which is why the largest N dominates the runtime: the default sweep takes about three minutes on one machine. Each run is saved as a CSV named for the git commit (with `-dirty` if the tree had uncommitted changes), so results from different commits can be overlaid.
+Plots in `plots/` (all log-log):
 
-`compare` reads any number of those CSVs and draws log-log plots: time against N for each method, and error against time at each N. Pass several files to compare commits. The error plot is the one to read: at the same error, the lower curve is the faster method.
+- `speedup_vs_baseline.svg`: baseline time divided by new time, per configuration. Above 1 is faster. The `direct` line is a control: that code did not change, so how far it strays from 1 is the noise.
+- `error_ratio_vs_baseline.svg`: new error divided by baseline error. Above 1 is **less accurate**. Read it next to the speedup, because a speedup bought with accuracy is not a win.
+- `error_vs_time_n<N>.svg`: accuracy against cost for both runs. At the same error, the lower curve is the faster method.
+- `time_vs_n_bh.svg`, `time_vs_n_fmm.svg`: time against N for both runs.
+
+The table that `compare` prints marks a change as `faster` or `slower` only if the fastest-to-slowest ranges of the repeats do not overlap **and** the change exceeds 10%. Running identical code twice on one laptop moved timings by up to about 7%, so anything smaller is called noise.
+
+The other binaries run one thing once: `direct`, `bh --theta 0.5` and `fmm --order 4` (all take `--n`, `--seed`, `--dt` and `--total-time`; `n` defaults to 100000), and `bench` runs the sweep without comparing.
 
 ### Profiling
 
@@ -69,13 +86,13 @@ Two things to know. `perf` writes a large `perf.data` file (hundreds of MB at N 
 
 ### With Docker
 
-Each [release](https://github.com/NonDairyNeutrino/better_n_better_n_body/releases) publishes a container image, so you can run the benchmark without installing Rust:
+Each [release](https://github.com/NonDairyNeutrino/better_n_better_n_body/releases) publishes a container image, so you can run the sweep without installing Rust:
 
 ```sh
 docker run --rm ghcr.io/nondairyneutrino/better_n_better_n_body
 ```
 
-This runs `bench` with its defaults and prints progress to stderr. The other binaries are in the image too: `docker run --rm --entrypoint fmm ghcr.io/nondairyneutrino/better_n_better_n_body --order 4`. To pin a version, use a tag such as `ghcr.io/nondairyneutrino/better_n_better_n_body:0.1.0`. The image is built for `linux/amd64` only.
+This runs `bench` with its defaults and prints progress to stderr. The CSV is written inside the container, so mount a directory to keep it: `-v "$PWD/results:/results" ... --out /results`. The other binaries are in the image too: `docker run --rm --entrypoint fmm ghcr.io/nondairyneutrino/better_n_better_n_body --order 4`. To pin a version, use a tag such as `ghcr.io/nondairyneutrino/better_n_better_n_body:0.1.0`. The image is built for `linux/amd64` only.
 
 To build the image yourself:
 
@@ -86,23 +103,23 @@ docker run --rm better-n-better-n-body
 
 ## Benchmarks
 
-Output of `bench`: 100,000 uniform random bodies, **one force evaluation** (a single time step with the bodies at their starting positions), release build, median of 3 runs for Barnes-Hut and the FMM and a single run for direct summation, one machine. The error is measured against direct summation over all 100,000 bodies. "RMS error" is the root-mean-square force error relative to the root-mean-square force; "worst-body error" is the largest relative error on any single body.
+The baseline sweep (`results/baseline.csv`): 100,000 uniform random bodies, **one force evaluation** (a single time step with the bodies at their starting positions), release build, median of 3 runs (including direct summation), one machine (an 8-thread laptop CPU, `powersave` governor). The error is measured against direct summation over all 100,000 bodies. "RMS error" is the root-mean-square force error relative to the root-mean-square force; "worst-body error" is the largest relative error on any single body.
 
-| Method              | Time    | Speedup vs. direct | RMS error | Worst-body error |
-| ------------------- | ------- | ------------------ | --------- | ---------------- |
-| Direct | 41.5 s | 1× | 0 | 0 |
-| Barnes-Hut, θ = 0.3 | 9.5 s | 4× | 9.5×10⁻⁴ | 2.5×10⁻² |
-| Barnes-Hut, θ = 0.5 | 2.7 s | 16× | 3.5×10⁻³ | 7.8×10⁻² |
-| Barnes-Hut, θ = 0.7 | 1.2 s | 35× | 8.0×10⁻³ | 2.0×10⁻¹ |
-| Barnes-Hut, θ = 1 | 538 ms | 77× | 2.1×10⁻² | 5.5×10⁻¹ |
-| FMM, order 2 | 518 ms | 80× | 2.2×10⁻² | 1.6×10⁰ |
+| Method | Time | Speedup vs. direct | RMS error | Worst-body error |
+| ------ | ---- | ------------------ | --------- | ---------------- |
+| Direct | 42.3 s | 1× | 0 | 0 |
+| Barnes-Hut, θ = 0.3 | 9.7 s | 4× | 9.5×10⁻⁴ | 2.5×10⁻² |
+| Barnes-Hut, θ = 0.5 | 2.9 s | 15× | 3.5×10⁻³ | 7.8×10⁻² |
+| Barnes-Hut, θ = 0.7 | 1.3 s | 33× | 8.0×10⁻³ | 2.0×10⁻¹ |
+| Barnes-Hut, θ = 1 | 540 ms | 78× | 2.1×10⁻² | 5.5×10⁻¹ |
+| FMM, order 2 | 529 ms | 80× | 2.2×10⁻² | 1.6×10⁰ |
 | FMM, order 4 | 1.9 s | 22× | 2.7×10⁻³ | 5.1×10⁻² |
-| FMM, order 6 | 5.8 s | 7× | 9.1×10⁻⁴ | 2.5×10⁻² |
-| FMM, order 8 | 14.9 s | 3× | 3.5×10⁻⁴ | 8.2×10⁻³ |
+| FMM, order 6 | 6.0 s | 7× | 9.1×10⁻⁴ | 2.5×10⁻² |
+| FMM, order 8 | 15.3 s | 3× | 3.5×10⁻⁴ | 8.2×10⁻³ |
 
-Compare methods at equal error, not at equal settings. At the coarsest setting the two are tied (θ = 1.0 and order 2 both take about 0.5 s and give about 2×10⁻²). From there the FMM pulls ahead: order 4 (1.9 s, 2.7×10⁻³) is both faster and more accurate than θ = 0.5 (2.7 s, 3.5×10⁻³), and order 6 (5.8 s, 9.1×10⁻⁴) beats θ = 0.3 (9.5 s, 9.5×10⁻⁴) by about 1.6×. The RMS error hides outliers: at order 2 the worst body is off by more than 100%, against 55% for θ = 1.0.
+Compare methods at equal error, not at equal settings. At the coarsest setting the two are tied (θ = 1.0 and order 2 both take about 0.5 s and give about 2×10⁻²). From there the FMM pulls ahead: order 4 (1.9 s, 2.7×10⁻³) is both faster and more accurate than θ = 0.5 (2.9 s, 3.5×10⁻³), and order 6 (6.0 s, 9.1×10⁻⁴) beats θ = 0.3 (9.7 s, 9.5×10⁻⁴) by about 1.6×. The RMS error hides outliers: at order 2 the worst body is off by more than 100%, against 55% for θ = 1.0.
 
-These are single sweeps on one machine, so expect differences of 10% or more between runs, and treat gaps smaller than that as ties. The previous version of this table showed the FMM at order 2 taking 3.4 s with an error of 6×10⁻³. The FMM has been optimized since, and the separation rule has changed (`SEPARATION`, commit `f10c49d`), so the old FMM rows are no longer comparable. Run `bench` on your own machine for numbers you can trust; the time-against-N plots (`compare`) show how each method scales.
+Treat differences smaller than about 10% as ties, and run on your own machine for numbers you can trust: the sweep takes minutes, and `compare`'s time-against-N plots show how each method scales. The old table in earlier versions of this README showed the FMM at order 2 taking 3.4 s with an error of 6×10⁻³. The FMM has been optimized since, and the separation rule has changed (`SEPARATION`, commit `f10c49d`), so those FMM rows are no longer comparable.
 
 ## Roadmap
 
@@ -137,14 +154,20 @@ Planned work on the Fast Multipole Method, in the order it is intended to be don
 
 ```text
 src/
+├── main.rs            the analyze command: sweep, save, compare with the baseline
 ├── lib.rs             crate root: docs and module list
 ├── cli.rs             argument parsing shared by the binaries
 ├── bin/
 │   ├── direct.rs      run direct summation once
 │   ├── bh.rs          run Barnes-Hut once
 │   ├── fmm.rs         run the FMM once
-│   ├── bench.rs       sweep all methods, write results/<commit>.csv
-│   └── compare.rs     plot one or more result files
+│   ├── bench.rs       sweep all methods and save, without comparing
+│   └── compare.rs     compare two saved runs
+├── eval.rs            measuring and comparing the methods
+├── eval/
+│   ├── sweep.rs       time every method and check its error
+│   ├── results.rs     the saved CSV, with commit and machine info
+│   └── report.rs      speedup and accuracy plots, summary table
 ├── shared.rs          Vec3, gravity, RNG, test helpers
 ├── shared/
 │   ├── body.rs        Body (mass, position, velocity)

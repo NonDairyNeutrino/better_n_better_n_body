@@ -33,3 +33,7 @@ plots/
 perf.data
 perf.data.old
 flamegraph.svg
+
+# Per-commit sweep results are local; only the baseline is tracked
+results/*.csv
+!results/baseline.csv
