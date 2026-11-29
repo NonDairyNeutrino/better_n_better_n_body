@@ -9,6 +9,7 @@ use std::{collections::HashMap, str::FromStr, time::Instant};
 
 /// The problem every binary solves: how many bodies, how they are scattered,
 /// and how long to integrate.
+#[derive(Clone)]
 pub struct Problem {
     pub n: usize,
     pub seed: u64,
