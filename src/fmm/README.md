@@ -44,7 +44,9 @@ Both are stored as a `SolidHarmonic`, a list of coefficients indexed by `(n, m)`
 
 The potential at a body is split exactly, like an internal and an external potential of a subsystem:
 
-    potential = external potential (series, truncated at p) + nearby bodies (summed directly)
+```text
+potential = external potential (series, truncated at p) + nearby bodies (summed directly)
+```
 
 The only approximation is the truncation of the external part. Nothing is averaged or neglected.
 
