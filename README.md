@@ -44,9 +44,9 @@ Use `--release`: debug builds are far too slow to say anything meaningful about 
 
 ### Measuring a change
 
-The default command is the whole analysis. It times every method over a range of N and parameters (`--ns`, `--thetas`, `--orders`, `--repeats`, default 3), measures each method's error against a **full direct sum over every body**, and saves the run as `results/<commit>.csv`. Direct summation at N = 100,000 dominates the runtime, so the default sweep takes about 5 minutes.
+The default command is the whole analysis. It runs every method for 3 time steps (`--steps`) over a range of N and parameters (`--ns`, `--thetas`, `--orders`), repeats each run 3 times (`--repeats`) and reports the median time **per step**, so tree rebuilds and the motion of the bodies are part of what is timed. It measures each method's error against a **full direct sum over every body**, run for the same steps, and saves everything as `results/<commit>.csv`. The error is measured on the mean acceleration over the run, so with one step it is exactly the force error and with more it also includes how far the trajectories drift apart. Direct summation at N = 100,000 dominates the runtime: the default sweep does about 13 minutes of timed work in total. Use `--steps 1 --repeats 1` for a quick look.
 
-The saved file records the commit (with `-dirty` if the tree had uncommitted changes) and the machine: CPU, cores, memory, CPU governor, OS and build profile. Timings from different machines or builds are not comparable, and the comparison warns if they differ. Note the governor: `powersave` lets the clock drift, which adds noise.
+The saved file records the commit (with `-dirty` if the tree had uncommitted changes), the settings (steps, repeats, `dt`, seed) and the machine: CPU, cores, memory, CPU governor, OS and build profile. Results with different settings, or from different machines or builds, are not comparable, and the comparison warns if any of these differ. Note the governor: `powersave` lets the clock drift, which adds noise.
 
 The **baseline** is the saved "before": `results/baseline.csv`, the measurements of the code as it stood before the change you are testing. The workflow is:
 
@@ -67,6 +67,8 @@ Plots in `plots/` (all log-log):
 - `error_ratio_vs_baseline.svg`: new error divided by baseline error. Above 1 is **less accurate**. Read it next to the speedup, because a speedup bought with accuracy is not a win.
 - `error_vs_time_n<N>.svg`: accuracy against cost for both runs. At the same error, the lower curve is the faster method.
 - `time_vs_n_bh.svg`, `time_vs_n_fmm.svg`: time against N for both runs.
+
+`compare` also prints **time at equal error**, which is the fair way to compare. Settings are not comparable (θ = 0.5 and order 4 are not equally accurate), so for fixed RMS errors (1×10⁻², 3×10⁻³, 1×10⁻³) it reads off what each method costs to reach that error, by interpolating between the swept settings on log-log axes. It is printed twice: the new run against the baseline, where a change that trades accuracy for speed no longer looks like a win, and Barnes-Hut against the FMM within the new run. The answer is approximate and never extrapolated, so a target outside the swept errors is left out.
 
 The table that `compare` prints marks a change as `faster` or `slower` only if the fastest-to-slowest ranges of the repeats do not overlap **and** the change exceeds 10%. Running identical code twice on one laptop moved timings by up to about 7%, so anything smaller is called noise.
 
@@ -103,23 +105,39 @@ docker run --rm better-n-better-n-body
 
 ## Benchmarks
 
-The baseline sweep (`results/baseline.csv`): 100,000 uniform random bodies, **one force evaluation** (a single time step with the bodies at their starting positions), release build, median of 3 runs (including direct summation), one machine (an 8-thread laptop CPU, `powersave` governor). The error is measured against direct summation over all 100,000 bodies. "RMS error" is the root-mean-square force error relative to the root-mean-square force; "worst-body error" is the largest relative error on any single body.
+The baseline sweep (`results/baseline.csv`): uniform random bodies, a run of 3 time steps (`dt` = 0.1), release build, median of 3 runs (including direct summation), one machine (an 8-thread laptop CPU with the `powersave` governor). The times are per step. The error is measured against direct summation over every body, for the same 3 steps. "RMS error" is the root-mean-square error in the mean acceleration relative to the root-mean-square acceleration; "worst-body error" is the largest relative error on any single body. At 100,000 bodies:
 
-| Method | Time | Speedup vs. direct | RMS error | Worst-body error |
-| ------ | ---- | ------------------ | --------- | ---------------- |
-| Direct | 42.3 s | 1× | 0 | 0 |
-| Barnes-Hut, θ = 0.3 | 9.7 s | 4× | 9.5×10⁻⁴ | 2.5×10⁻² |
-| Barnes-Hut, θ = 0.5 | 2.9 s | 15× | 3.5×10⁻³ | 7.8×10⁻² |
-| Barnes-Hut, θ = 0.7 | 1.3 s | 33× | 8.0×10⁻³ | 2.0×10⁻¹ |
-| Barnes-Hut, θ = 1 | 540 ms | 78× | 2.1×10⁻² | 5.5×10⁻¹ |
-| FMM, order 2 | 529 ms | 80× | 2.2×10⁻² | 1.6×10⁰ |
-| FMM, order 4 | 1.9 s | 22× | 2.7×10⁻³ | 5.1×10⁻² |
-| FMM, order 6 | 6.0 s | 7× | 9.1×10⁻⁴ | 2.5×10⁻² |
-| FMM, order 8 | 15.3 s | 3× | 3.5×10⁻⁴ | 8.2×10⁻³ |
+| Method | Time per step | Speedup vs. direct | RMS error | Worst-body error |
+| ------ | ------------- | ------------------ | --------- | ---------------- |
+| Direct | 42.7 s | 1× | 0 | 0 |
+| Barnes-Hut, θ = 0.3 | 12.3 s | 3× | 9.8×10⁻⁴ | 1.9×10⁻¹ |
+| Barnes-Hut, θ = 0.5 | 3.6 s | 12× | 3.5×10⁻³ | 7.8×10⁻² |
+| Barnes-Hut, θ = 0.7 | 1.7 s | 26× | 8.0×10⁻³ | 2.0×10⁻¹ |
+| Barnes-Hut, θ = 1 | 849 ms | 50× | 2.1×10⁻² | 5.5×10⁻¹ |
+| FMM, order 2 | 543 ms | 79× | 2.2×10⁻² | 1.6×10⁰ |
+| FMM, order 4 | 2.0 s | 21× | 2.7×10⁻³ | 5.1×10⁻² |
+| FMM, order 6 | 6.1 s | 7× | 9.1×10⁻⁴ | 2.5×10⁻² |
+| FMM, order 8 | 15.1 s | 3× | 3.5×10⁻⁴ | 1.6×10⁻² |
 
-Compare methods at equal error, not at equal settings. At the coarsest setting the two are tied (θ = 1.0 and order 2 both take about 0.5 s and give about 2×10⁻²). From there the FMM pulls ahead: order 4 (1.9 s, 2.7×10⁻³) is both faster and more accurate than θ = 0.5 (2.9 s, 3.5×10⁻³), and order 6 (6.0 s, 9.1×10⁻⁴) beats θ = 0.3 (9.7 s, 9.5×10⁻⁴) by about 1.6×. The RMS error hides outliers: at order 2 the worst body is off by more than 100%, against 55% for θ = 1.0.
+Compare methods at equal error, not at equal settings. Here are the times to reach fixed errors, read off the sweep by `compare`:
 
-Treat differences smaller than about 10% as ties, and run on your own machine for numbers you can trust: the sweep takes minutes, and `compare`'s time-against-N plots show how each method scales. The old table in earlier versions of this README showed the FMM at order 2 taking 3.4 s with an error of 6×10⁻³. The FMM has been optimized since, and the separation rule has changed (`SEPARATION`, commit `f10c49d`), so those FMM rows are no longer comparable.
+| N | Error | Barnes-Hut | FMM | FMM advantage |
+| - | ----- | ---------- | --- | ------------- |
+| 10,000 | 1.0×10⁻² | 96 ms | 94 ms | 1.02× |
+| 10,000 | 3.0×10⁻³ | 261 ms | 209 ms | 1.25× |
+| 10,000 | 1.0×10⁻³ | not reached | 608 ms | - |
+| 100,000 | 1.0×10⁻² | 1.4 s | 875 ms | 1.63× |
+| 100,000 | 3.0×10⁻³ | 4.2 s | 1.9 s | 2.24× |
+| 100,000 | 1.0×10⁻³ | 12.1 s | 5.5 s | 2.20× |
+
+At the coarsest setting the two methods are close (θ = 1.0 and order 2 both give about 2×10⁻² in about 0.5–0.85 s). The FMM's lead grows as the target error tightens and as N grows: at 100,000 bodies it needs about 60% of Barnes-Hut's time at 10⁻² error and less than half at 3×10⁻³, while at 10,000 bodies the two are nearly tied at 10⁻². The RMS error hides outliers: at order 2 the worst body is off by more than 100%.
+
+Things to keep in mind:
+
+- **Small N is dominated by close encounters, not by the method.** At N = 1000 every setting has an RMS error of at least 6×10⁻², and the error stalls instead of shrinking steadily as θ falls or the order rises (orders 4 and 6 are nearly identical), so no target is reached and the equal-error rows are left out. With so few random bodies some pair always starts very close, and a force difference in step 1 changes that pair's step-2 force enormously. At N ≥ 10,000 the errors are back in the single-step range. Use `--steps 1` to see the pure force error at every N.
+- **Uniform random bodies are the easy case for an octree.** Clustered inputs may move the crossover; see [#12](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/12).
+- **Noise.** Treat differences smaller than about 10% as ties. Run `cargo run --release` on your own machine for numbers you can trust; the time-against-N plots show how each method scales.
+- **Old numbers.** Earlier versions of this README showed the FMM at order 2 taking 3.4 s with an error of 6×10⁻³ for one force evaluation. The FMM has been optimized since, and the separation rule has changed (`SEPARATION`, commit `f10c49d`), so those FMM rows are no longer comparable.
 
 ## Roadmap
 
@@ -135,8 +153,8 @@ Planned work on the Fast Multipole Method, in the order it is intended to be don
 | [#6](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/6) | Speed up P2P | `powi`, a self-check branch per pair, and each pair done twice | Newton's third law, a direct `1/r³`, contiguous arrays |
 | [#7](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/7) | Reduce the number of M2L conversions per cell | about a thousand per cell now, against at most 189 for the standard interaction list | trades accuracy; the end-to-end error bounds guard it |
 | [#8](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/8) | Reuse buffers, then an arena / struct-of-arrays layout | allocation, cache behaviour, parallelism | a large rewrite, deliberately later |
-| [#9](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/9) | Re-tune the leaf limit and θ; report error next to time in the benchmark | the best leaf size moves whenever the near or far field gets cheaper | the benchmark should compare at equal error |
-| [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) | Document the FMM in this README | status, FMM section, input contract and layout are done; the benchmark section reports timings and a separately measured error | finish once the benchmark itself reports error (9) |
+| [#9](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/9) | Re-tune the leaf limit and θ; report error next to time in the benchmark | the best leaf size moves whenever the near or far field gets cheaper | the benchmark now reports error and compares at equal error (`compare`); the re-tuning itself is not done |
+| [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) | Document the FMM in this README | status, FMM section, input contract and layout are done; the benchmark section reports per-step times and the error against a full direct sum, and compares at equal error | the benchmark side of 9 is done, so the remaining text follows the re-tuning |
 
 ## Conventions and assumptions
 
