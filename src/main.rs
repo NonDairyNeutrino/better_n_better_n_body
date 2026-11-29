@@ -31,7 +31,7 @@ fn run() -> Result<(), String> {
     if cfg!(debug_assertions) {
         eprintln!("warning: this is a debug build, so the timings mean little. Use --release.");
     }
-    let results = Results::new(sweep::run(&config));
+    let results = Results::new(config.settings(), sweep::run(&config));
     let path = format!("{out}/{}.csv", results.commit());
     results.write(&path)?;
     eprintln!("wrote {path}");

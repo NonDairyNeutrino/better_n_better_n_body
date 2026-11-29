@@ -7,10 +7,17 @@
 //! - `error_ratio_vs_baseline.svg`: new error divided by baseline error. Above 1
 //!   the new code is *less* accurate. Read this next to the speedup, because a
 //!   speedup bought with accuracy is not a win.
+//! The printed output also has two tables of time at equal error (see
+//! [`super::equal_error`]): the new run against the baseline, and Barnes-Hut
+//! against the FMM within the new run.
+//!
 //! - `time_vs_n_bh.svg`, `time_vs_n_fmm.svg`: time against N for both runs.
 //! - `error_vs_time_n<N>.svg`: accuracy against cost at each N, both runs.
 
-use super::results::{Results, Row};
+use super::{
+    equal_error::{change_at_equal_error, methods_at_equal_error},
+    results::{Results, Row},
+};
 use plotters::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -135,23 +142,86 @@ fn config_label(method: &str, param: f64) -> String {
     }
 }
 
-/// Prints a warning for every header line (other than the commit) that differs.
-fn warn_if_machines_differ(base: &Results, new: &Results) -> bool {
-    let mut differs = false;
-    for (k, v) in &base.meta {
-        if k == "commit" {
-            continue;
-        }
-        let other = new.get(k).unwrap_or("(missing)");
-        if v != other {
-            eprintln!("warning: {k} differs: baseline `{v}`, new `{other}`");
-            differs = true;
+/// Every header line (other than the commit) on which the two runs differ, as
+/// `(key, baseline value, new value)`. A line present in only one run differs.
+fn differing_meta(base: &Results, new: &Results) -> Vec<(String, String, String)> {
+    let keys: BTreeSet<&str> = base
+        .meta
+        .iter()
+        .chain(&new.meta)
+        .map(|(k, _)| k.as_str())
+        .filter(|k| *k != "commit")
+        .collect();
+    keys.into_iter()
+        .filter_map(|k| {
+            let (a, b) = (
+                base.get(k).unwrap_or("(missing)"),
+                new.get(k).unwrap_or("(missing)"),
+            );
+            (a != b).then(|| (k.to_string(), a.to_string(), b.to_string()))
+        })
+        .collect()
+}
+
+/// Prints a warning for every setting or machine detail that differs.
+fn warn_if_runs_differ(base: &Results, new: &Results) -> bool {
+    let diffs = differing_meta(base, new);
+    for (k, a, b) in &diffs {
+        eprintln!("warning: {k} differs: baseline `{a}`, new `{b}`");
+    }
+    if !diffs.is_empty() {
+        eprintln!(
+            "warning: runs with different settings or on different machines are not comparable"
+        );
+    }
+    !diffs.is_empty()
+}
+
+/// Whether the time change from `b` to `n` is real: the ranges of the repeats
+/// must not overlap and the change must exceed [`NOISE_FLOOR`].
+fn verdict(b: &Row, n: &Row) -> &'static str {
+    let ratio = b.time_ms / n.time_ms;
+    if n.time_max_ms < b.time_min_ms && ratio > 1.0 + NOISE_FLOOR {
+        "faster"
+    } else if n.time_min_ms > b.time_max_ms && ratio < 1.0 / (1.0 + NOISE_FLOOR) {
+        "slower"
+    } else {
+        "within noise"
+    }
+}
+
+/// For each configuration (method, parameter) present in both runs, the points
+/// `(N, f(baseline row, new row))`, sorted by N. A row missing from either run,
+/// or one where `f` gives `None`, is left out.
+fn ratios(
+    base: &Results,
+    new: &Results,
+    f: impl Fn(&Row, &Row) -> Option<f64>,
+) -> BTreeMap<(String, u64), Vec<(f64, f64)>> {
+    let (bi, ni) = (index(base), index(new));
+    let mut out: BTreeMap<(String, u64), Vec<(f64, f64)>> = BTreeMap::new();
+    for (key, b) in &bi {
+        let Some(n) = ni.get(key) else { continue };
+        if let Some(y) = f(b, n) {
+            out.entry((key.0.clone(), key.1))
+                .or_default()
+                .push((b.n as f64, y));
         }
     }
-    if differs {
-        eprintln!("warning: timings from different machines or builds are not comparable");
-    }
-    differs
+    out.values_mut()
+        .for_each(|v| v.sort_by(|a, b| a.partial_cmp(b).unwrap()));
+    out
+}
+
+/// The speedup of `n` over `b`: above 1 is faster.
+fn speedup(b: &Row, n: &Row) -> Option<f64> {
+    Some(b.time_ms / n.time_ms)
+}
+
+/// The error of `n` relative to `b`: above 1 is less accurate. Not defined when
+/// either error is zero (the direct sum).
+fn error_ratio(b: &Row, n: &Row) -> Option<f64> {
+    (b.rms_error > 0.0 && n.rms_error > 0.0).then(|| n.rms_error / b.rms_error)
 }
 
 /// Prints one line per configuration: times, speedup, error change, and whether
@@ -166,13 +236,7 @@ fn print_summary(base: &Results, new: &Results) {
     for (key, b) in &bi {
         let Some(n) = ni.get(key) else { continue };
         let ratio = b.time_ms / n.time_ms;
-        let verdict = if n.time_max_ms < b.time_min_ms && ratio > 1.0 + NOISE_FLOOR {
-            "faster"
-        } else if n.time_min_ms > b.time_max_ms && ratio < 1.0 / (1.0 + NOISE_FLOOR) {
-            "slower"
-        } else {
-            "within noise"
-        };
+        let verdict = verdict(b, n);
         let err = if b.rms_error > 0.0 && n.rms_error > 0.0 {
             format!("{:.2}", n.rms_error / b.rms_error)
         } else {
@@ -195,44 +259,75 @@ fn print_summary(base: &Results, new: &Results) {
     );
 }
 
+fn ms_or_dash(t: Option<f64>) -> String {
+    t.map_or("-".to_string(), |t| format!("{t:.1}"))
+}
+
+/// Prints the time each method needs to reach fixed errors, before and after,
+/// and Barnes-Hut against the FMM in the new run.
+fn print_equal_error(base: &Results, new: &Results) {
+    println!("Time per step at equal error (log-log interpolation between the swept settings;");
+    println!("rows are left out where neither run's sweep reaches the target)\n");
+    println!(
+        "{:<7} {:>8} {:>9} {:>11} {:>11} {:>8}",
+        "method", "n", "error", "base ms", "new ms", "speedup"
+    );
+    for r in change_at_equal_error(base, new) {
+        let speedup = match (r.base_ms, r.new_ms) {
+            (Some(b), Some(n)) => format!("{:.2}", b / n),
+            _ => "-".to_string(),
+        };
+        println!(
+            "{:<7} {:>8} {:>9.0e} {:>11} {:>11} {:>8}",
+            r.method,
+            r.n,
+            r.target,
+            ms_or_dash(r.base_ms),
+            ms_or_dash(r.new_ms),
+            speedup
+        );
+    }
+    println!("\nBarnes-Hut against the FMM at equal error, new run:\n");
+    println!(
+        "{:>8} {:>9} {:>11} {:>11} {:>12}",
+        "n", "error", "bh ms", "fmm ms", "bh / fmm"
+    );
+    for m in methods_at_equal_error(new) {
+        let ratio = match (m.bh_ms, m.fmm_ms) {
+            (Some(b), Some(f)) => format!("{:.2}", b / f),
+            _ => "-".to_string(),
+        };
+        println!(
+            "{:>8} {:>9.0e} {:>11} {:>11} {:>12}",
+            m.n,
+            m.target,
+            ms_or_dash(m.bh_ms),
+            ms_or_dash(m.fmm_ms),
+            ratio
+        );
+    }
+    println!("\n`bh / fmm` above 1 means the FMM reaches that error faster.\n");
+}
+
 /// Compares `new` against `base`: prints the table and writes the plots to `out`.
 pub fn compare(base: &Results, new: &Results, out: &str) -> Result<(), String> {
     fs::create_dir_all(out).map_err(|e| format!("cannot create {out}: {e}"))?;
-    let machines_differ = warn_if_machines_differ(base, new);
+    let runs_differ = warn_if_runs_differ(base, new);
     print_summary(base, new);
-    let caveat = if machines_differ {
-        " (machines differ!)"
-    } else {
-        ""
-    };
-    let (bi, ni) = (index(base), index(new));
+    print_equal_error(base, new);
+    let caveat = if runs_differ { " (runs differ!)" } else { "" };
 
-    // speedup and error ratio, matched by configuration
-    let mut speedup: BTreeMap<(String, u64), Vec<(f64, f64)>> = BTreeMap::new();
-    let mut error_ratio: BTreeMap<(String, u64), Vec<(f64, f64)>> = BTreeMap::new();
-    for (key, b) in &bi {
-        let Some(n) = ni.get(key) else { continue };
-        let id = (key.0.clone(), key.1);
-        speedup
-            .entry(id.clone())
-            .or_default()
-            .push((b.n as f64, b.time_ms / n.time_ms));
-        if b.rms_error > 0.0 && n.rms_error > 0.0 {
-            error_ratio
-                .entry(id)
-                .or_default()
-                .push((b.n as f64, n.rms_error / b.rms_error));
-        }
-    }
+    let speedup_map = ratios(base, new, speedup);
+    let error_ratio_map = ratios(base, new, error_ratio);
     let to_series = |m: BTreeMap<(String, u64), Vec<(f64, f64)>>| -> Vec<Series> {
         m.into_iter()
             .map(|((method, bits), pts)| Series {
                 label: config_label(&method, f64::from_bits(bits)),
-                points: sorted(pts),
+                points: pts,
             })
             .collect()
     };
-    let (speedup, error_ratio) = (to_series(speedup), to_series(error_ratio));
+    let (speedup, error_ratio) = (to_series(speedup_map), to_series(error_ratio_map));
     if !speedup.is_empty() {
         plot(
             &Spec {
@@ -348,4 +443,218 @@ pub fn compare(base: &Results, new: &Results, out: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(method: &str, param: f64, n: usize, time: f64, spread: f64, err: f64) -> Row {
+        Row {
+            method: method.to_string(),
+            param,
+            n,
+            time_ms: time,
+            time_min_ms: time * (1.0 - spread),
+            time_max_ms: time * (1.0 + spread),
+            rms_error: err,
+            max_error: err * 10.0,
+        }
+    }
+
+    fn results(meta: &[(&str, &str)], rows: Vec<Row>) -> Results {
+        Results {
+            meta: meta
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            rows,
+        }
+    }
+
+    // ---- verdict
+
+    #[test]
+    fn a_large_change_with_separate_ranges_is_real() {
+        let b = row("bh", 0.5, 100, 100.0, 0.02, 1e-3);
+        let faster = row("bh", 0.5, 100, 50.0, 0.02, 1e-3);
+        let slower = row("bh", 0.5, 100, 200.0, 0.02, 1e-3);
+        assert_eq!(verdict(&b, &faster), "faster");
+        assert_eq!(verdict(&b, &slower), "slower");
+    }
+
+    #[test]
+    fn a_change_under_the_noise_floor_is_noise_even_with_tight_ranges() {
+        // 5% apart with 1% spread: the ranges do not overlap, but it is under 10%
+        let b = row("bh", 0.5, 100, 100.0, 0.01, 1e-3);
+        let n = row("bh", 0.5, 100, 95.0, 0.01, 1e-3);
+        assert_eq!(verdict(&b, &n), "within noise");
+    }
+
+    #[test]
+    fn a_large_change_with_overlapping_ranges_is_noise() {
+        // 30% apart but each run's repeats span 40%, so they overlap
+        let b = row("bh", 0.5, 100, 100.0, 0.4, 1e-3);
+        let n = row("bh", 0.5, 100, 70.0, 0.4, 1e-3);
+        assert_eq!(verdict(&b, &n), "within noise");
+    }
+
+    #[test]
+    fn identical_runs_are_noise() {
+        let b = row("fmm", 4.0, 100, 10.0, 0.0, 1e-3);
+        assert_eq!(verdict(&b, &b), "within noise");
+    }
+
+    // ---- header differences
+
+    #[test]
+    fn identical_headers_do_not_differ_even_with_different_commits() {
+        let a = results(&[("commit", "aaa"), ("cpu", "X"), ("steps", "3")], vec![]);
+        let b = results(&[("commit", "bbb"), ("cpu", "X"), ("steps", "3")], vec![]);
+        assert!(differing_meta(&a, &b).is_empty());
+    }
+
+    #[test]
+    fn a_different_value_is_reported_with_both_sides() {
+        let a = results(&[("cpu", "X"), ("steps", "3")], vec![]);
+        let b = results(&[("cpu", "Y"), ("steps", "3")], vec![]);
+        assert_eq!(
+            differing_meta(&a, &b),
+            vec![("cpu".to_string(), "X".to_string(), "Y".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_line_missing_from_either_side_is_a_difference() {
+        // e.g. a baseline recorded before `steps` was written
+        let old = results(&[("cpu", "X")], vec![]);
+        let new = results(&[("cpu", "X"), ("steps", "3")], vec![]);
+        let expected = vec![(
+            "steps".to_string(),
+            "(missing)".to_string(),
+            "3".to_string(),
+        )];
+        assert_eq!(differing_meta(&old, &new), expected);
+        let expected = vec![(
+            "steps".to_string(),
+            "3".to_string(),
+            "(missing)".to_string(),
+        )];
+        assert_eq!(differing_meta(&new, &old), expected);
+    }
+
+    // ---- matching configurations
+
+    fn sample_runs() -> (Results, Results) {
+        let base = results(
+            &[],
+            vec![
+                row("direct", 0.0, 100, 10.0, 0.0, 0.0),
+                row("bh", 0.5, 100, 8.0, 0.0, 1e-3),
+                row("bh", 0.5, 200, 20.0, 0.0, 1e-3),
+                row("bh", 0.9, 100, 4.0, 0.0, 1e-2), // not in the new run
+            ],
+        );
+        let new = results(
+            &[],
+            vec![
+                row("direct", 0.0, 100, 10.0, 0.0, 0.0),
+                row("bh", 0.5, 200, 10.0, 0.0, 2e-3), // listed first, out of order
+                row("bh", 0.5, 100, 4.0, 0.0, 2e-3),
+                row("fmm", 4.0, 100, 1.0, 0.0, 1e-3), // not in the baseline
+            ],
+        );
+        (base, new)
+    }
+
+    #[test]
+    fn speedups_are_matched_by_configuration_and_sorted_by_n() {
+        let (base, new) = sample_runs();
+        let s = ratios(&base, &new, speedup);
+        let bh = &s[&("bh".to_string(), 0.5_f64.to_bits())];
+        assert_eq!(bh, &vec![(100.0, 2.0), (200.0, 2.0)]);
+        let direct = &s[&("direct".to_string(), 0.0_f64.to_bits())];
+        assert_eq!(direct, &vec![(100.0, 1.0)]);
+    }
+
+    #[test]
+    fn configurations_in_only_one_run_are_left_out() {
+        let (base, new) = sample_runs();
+        let s = ratios(&base, &new, speedup);
+        assert!(!s.contains_key(&("fmm".to_string(), 4.0_f64.to_bits())));
+        assert!(!s.contains_key(&("bh".to_string(), 0.9_f64.to_bits())));
+        assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn error_ratios_are_new_over_baseline_and_skip_the_direct_sum() {
+        let (base, new) = sample_runs();
+        let e = ratios(&base, &new, error_ratio);
+        let bh = &e[&("bh".to_string(), 0.5_f64.to_bits())];
+        assert!(bh.iter().all(|&(_, r)| (r - 2.0).abs() < 1e-12));
+        assert!(!e.contains_key(&("direct".to_string(), 0.0_f64.to_bits())));
+    }
+
+    #[test]
+    fn a_run_compared_with_itself_has_unit_ratios() {
+        let (base, _) = sample_runs();
+        for map in [
+            ratios(&base, &base, speedup),
+            ratios(&base, &base, error_ratio),
+        ] {
+            assert!(map.values().flatten().all(|&(_, r)| r == 1.0));
+        }
+    }
+
+    // ---- the whole comparison
+
+    #[test]
+    fn comparing_two_runs_writes_every_plot() {
+        let dir = std::env::temp_dir().join(format!("bnb-report-test-{}", std::process::id()));
+        let out = dir.to_str().unwrap();
+        let mut rows = Vec::new();
+        for (n, scale) in [(100, 1.0), (1000, 12.0)] {
+            rows.push(row("direct", 0.0, n, 10.0 * scale, 0.01, 0.0));
+            for (p, t, e) in [(0.3, 8.0, 1e-3), (0.9, 2.0, 2e-2)] {
+                rows.push(row("bh", p, n, t * scale, 0.01, e));
+            }
+            for (p, t, e) in [(2.0, 1.0, 2e-2), (6.0, 6.0, 8e-4)] {
+                rows.push(row("fmm", p, n, t * scale, 0.01, e));
+            }
+        }
+        let base = results(&[("commit", "old")], rows.clone());
+        let new = results(&[("commit", "new")], rows);
+        let result = compare(&base, &new, out);
+        let files: Vec<String> = std::fs::read_dir(&dir)
+            .map(|d| {
+                d.filter_map(|f| f.ok()?.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap();
+        for expected in [
+            "speedup_vs_baseline.svg",
+            "error_ratio_vs_baseline.svg",
+            "time_vs_n_bh.svg",
+            "time_vs_n_fmm.svg",
+            "error_vs_time_n100.svg",
+            "error_vs_time_n1000.svg",
+        ] {
+            assert!(
+                files.iter().any(|f| f == expected),
+                "missing {expected} in {files:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn comparing_runs_with_nothing_in_common_does_not_fail() {
+        let dir = std::env::temp_dir().join(format!("bnb-report-empty-{}", std::process::id()));
+        let base = results(&[], vec![row("bh", 0.5, 100, 1.0, 0.0, 1e-3)]);
+        let new = results(&[], vec![row("fmm", 4.0, 999, 1.0, 0.0, 1e-3)]);
+        let result = compare(&base, &new, dir.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_ok());
+    }
 }

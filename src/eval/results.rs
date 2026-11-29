@@ -32,15 +32,18 @@ pub struct Row {
 }
 
 /// A whole sweep: the header lines and the rows.
+#[derive(Debug)]
 pub struct Results {
     pub meta: Vec<(String, String)>,
     pub rows: Vec<Row>,
 }
 
 impl Results {
-    /// Wraps `rows` with the current commit and this machine's description.
-    pub fn new(rows: Vec<Row>) -> Results {
+    /// Wraps `rows` with the current commit, the run's settings (`settings`, such
+    /// as the number of steps) and this machine's description.
+    pub fn new(settings: Vec<(String, String)>, rows: Vec<Row>) -> Results {
         let mut meta = vec![("commit".to_string(), commit_label())];
+        meta.extend(settings);
         meta.extend(machine_info());
         Results { meta, rows }
     }
@@ -58,8 +61,8 @@ impl Results {
         self.get("commit").unwrap_or("unknown")
     }
 
-    /// Writes the file, creating its directory if needed.
-    pub fn write(&self, path: &str) -> Result<(), String> {
+    /// The file contents: the `# key: value` lines, the column names, the rows.
+    pub fn to_text(&self) -> String {
         let mut text = String::new();
         for (k, v) in &self.meta {
             text += &format!("# {k}: {v}\n");
@@ -79,15 +82,25 @@ impl Results {
                 r.max_error
             );
         }
+        text
+    }
+
+    /// Writes the file, creating its directory if needed.
+    pub fn write(&self, path: &str) -> Result<(), String> {
         if let Some(dir) = Path::new(path).parent() {
             fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        fs::write(path, text).map_err(|e| format!("cannot write {path}: {e}"))
+        fs::write(path, self.to_text()).map_err(|e| format!("cannot write {path}: {e}"))
     }
 
     /// Reads a file written by [`Results::write`].
     pub fn read(path: &str) -> Result<Results, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        Results::parse(&text, path)
+    }
+
+    /// Parses the contents of a results file. `path` is only used in messages.
+    pub fn parse(text: &str, path: &str) -> Result<Results, String> {
         let mut meta = Vec::new();
         let mut rows = Vec::new();
         let mut seen_header = false;
@@ -197,4 +210,123 @@ fn machine_info() -> Vec<(String, String)> {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(method: &str, param: f64, n: usize, time: f64) -> Row {
+        Row {
+            method: method.to_string(),
+            param,
+            n,
+            time_ms: time,
+            time_min_ms: time * 0.9,
+            time_max_ms: time * 1.1,
+            rms_error: 1.5e-3,
+            max_error: 2.5e-2,
+        }
+    }
+
+    fn sample() -> Results {
+        Results {
+            meta: vec![
+                ("commit".to_string(), "abc1234".to_string()),
+                ("steps".to_string(), "3".to_string()),
+            ],
+            rows: vec![row("direct", 0.0, 1000, 12.5), row("bh", 0.5, 1000, 3.25)],
+        }
+    }
+
+    #[test]
+    fn writing_then_reading_gives_the_same_results() {
+        let original = sample();
+        let back = Results::parse(&original.to_text(), "test").unwrap();
+        assert_eq!(back.meta, original.meta);
+        assert_eq!(back.rows.len(), 2);
+        let (a, b) = (&original.rows[1], &back.rows[1]);
+        assert_eq!((&a.method, a.param, a.n), (&b.method, b.param, b.n));
+        // times are written to 4 decimals, errors in full
+        assert!((a.time_ms - b.time_ms).abs() < 1e-4);
+        assert_eq!(a.rms_error, b.rms_error);
+        assert_eq!(a.max_error, b.max_error);
+    }
+
+    #[test]
+    fn the_commit_is_read_from_the_header() {
+        assert_eq!(sample().commit(), "abc1234");
+        assert_eq!(sample().get("steps"), Some("3"));
+        assert_eq!(sample().get("nope"), None);
+    }
+
+    #[test]
+    fn a_missing_commit_reads_as_unknown() {
+        let r = Results {
+            meta: vec![],
+            rows: vec![],
+        };
+        assert_eq!(r.commit(), "unknown");
+    }
+
+    #[test]
+    fn new_records_the_commit_the_settings_and_the_machine() {
+        let r = Results::new(vec![("steps".to_string(), "3".to_string())], vec![]);
+        assert!(r.get("commit").is_some());
+        assert_eq!(r.get("steps"), Some("3"));
+        for key in ["cpu", "cores", "mem_gib", "governor", "os", "build"] {
+            assert!(r.get(key).is_some(), "missing {key}");
+        }
+        let expected = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        assert_eq!(r.get("build"), Some(expected));
+    }
+
+    #[test]
+    fn a_file_without_the_column_header_is_rejected() {
+        let err = Results::parse("# commit: x\n", "f.csv").unwrap_err();
+        assert!(err.contains("no column header"), "{err}");
+    }
+
+    #[test]
+    fn a_file_from_an_older_version_is_rejected_with_the_reason() {
+        let old =
+            "commit,method,param,n,time_ms,rms_error,max_error\nabc,bh,0.5,100,1.0,1e-3,1e-2\n";
+        let err = Results::parse(old, "old.csv").unwrap_err();
+        assert!(
+            err.contains("old.csv:1") && err.contains("unrecognized"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_short_row_is_rejected_with_its_line_number() {
+        let text = format!("# commit: x\n{HEADER}\nbh,0.5,100\n");
+        let err = Results::parse(&text, "f.csv").unwrap_err();
+        assert!(err.contains("f.csv:3") && err.contains("8 fields"), "{err}");
+    }
+
+    #[test]
+    fn a_bad_number_is_rejected_with_the_text() {
+        let text = format!("{HEADER}\nbh,0.5,100,fast,1,1,1e-3,1e-2\n");
+        let err = Results::parse(&text, "f.csv").unwrap_err();
+        assert!(err.contains("f.csv:2") && err.contains("fast"), "{err}");
+    }
+
+    #[test]
+    fn blank_lines_and_comment_lines_without_a_value_are_ignored() {
+        let text = format!("# just a note\n\n{HEADER}\n\nbh,0.5,100,1,1,1,1e-3,1e-2\n");
+        let r = Results::parse(&text, "f.csv").unwrap();
+        assert_eq!(r.rows.len(), 1);
+        assert!(r.meta.is_empty());
+    }
+
+    #[test]
+    fn reading_a_file_that_does_not_exist_names_it() {
+        let err = Results::read("/nonexistent/dir/results.csv").unwrap_err();
+        assert!(err.contains("/nonexistent/dir/results.csv"), "{err}");
+    }
 }

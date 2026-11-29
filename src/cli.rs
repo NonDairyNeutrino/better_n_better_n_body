@@ -26,8 +26,16 @@ impl Args {
     ///
     /// Panics with a usage hint on a malformed command line.
     pub fn from_env() -> Args {
+        Args::parse(std::env::args().skip(1))
+    }
+
+    /// Reads `--key value` pairs (or bare `--flag`s) from `args`.
+    ///
+    /// A flag with no value, or followed by another `--key`, reads as `true`.
+    /// Panics on anything that does not start with `--` where a key is expected.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
         let mut map: HashMap<String, String> = HashMap::new();
-        let mut it = std::env::args().skip(1).peekable();
+        let mut it = args.into_iter().peekable();
         while let Some(key) = it.next() {
             let key: &str = key
                 .strip_prefix("--")
@@ -82,4 +90,66 @@ pub fn run(label: &str, problem: &Problem, simulate: impl FnOnce(&mut [Body])) {
     simulate(&mut bodies);
     let elapsed = start.elapsed();
     println!("{label} n={} time={:?}", problem.n, elapsed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Args {
+        Args::parse(list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn key_value_pairs_are_parsed_by_type() {
+        let a = args(&["--n", "500", "--theta", "0.25"]);
+        assert_eq!(a.get::<usize>("n", 0), 500);
+        assert_eq!(a.get::<f64>("theta", 0.0), 0.25);
+    }
+
+    #[test]
+    fn missing_keys_fall_back_to_the_default() {
+        let a = args(&[]);
+        assert_eq!(a.get::<usize>("n", 7), 7);
+    }
+
+    #[test]
+    fn a_bare_flag_reads_as_true() {
+        let a = args(&["--set-baseline"]);
+        assert!(a.get("set-baseline", false));
+    }
+
+    #[test]
+    fn a_flag_before_another_key_does_not_swallow_it() {
+        let a = args(&["--set-baseline", "--n", "10"]);
+        assert!(a.get("set-baseline", false));
+        assert_eq!(a.get::<usize>("n", 0), 10);
+    }
+
+    #[test]
+    fn a_negative_number_is_a_value_not_a_key() {
+        let a = args(&["--shift", "-1.5"]);
+        assert_eq!(a.get::<f64>("shift", 0.0), -1.5);
+    }
+
+    #[test]
+    fn the_problem_defaults_match_the_documented_ones() {
+        let p = args(&[]).problem();
+        assert_eq!((p.n, p.seed), (100_000, 0));
+        assert_eq!((p.dt, p.total_time, p.half_width), (0.1, 1.0, 1.0));
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_bodies() {
+        let p = args(&["--n", "20", "--seed", "3"]).problem();
+        assert_eq!(p.bodies(), p.bodies());
+        let q = args(&["--n", "20", "--seed", "4"]).problem();
+        assert_ne!(p.bodies(), q.bodies());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected --key")]
+    fn a_stray_value_is_rejected() {
+        args(&["--n", "5", "oops"]);
+    }
 }

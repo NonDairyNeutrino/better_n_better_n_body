@@ -13,7 +13,10 @@ use better_n_better_n_body::{
 fn main() {
     let args = Args::from_env();
     let out: String = args.get("out", "results".to_string());
-    let results = Results::new(sweep::run(&sweep::SweepConfig::from_args(&args)));
+    let results = {
+        let config = sweep::SweepConfig::from_args(&args);
+        Results::new(config.settings(), sweep::run(&config))
+    };
     let path = format!("{out}/{}.csv", results.commit());
     if let Err(e) = results.write(&path) {
         eprintln!("error: {e}");
