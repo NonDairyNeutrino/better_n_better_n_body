@@ -112,6 +112,7 @@ Work is tracked as GitHub issues. State as of 2026-11-29.
 
 - [#1](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/1) Fuse and scale the M2L table without `powi` or `isqrt`: done. About 5–6% faster; the 12–14% estimate was a ceiling.
 - [#7](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/7) Fewer M2L conversions per cell: done. `well_separated` now uses `SEPARATION = 1.5` in place of the old sphere rule. That is about 2× faster for errors of 3×10⁻³ and above, a tie near 10⁻³ and slower below 2×10⁻⁴, and it beats Barnes-Hut at equal error.
+- [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) Document the FMM in this README: done. The FMM section, layout, `PHYSICS.md` links, equal-error benchmarks and input contract are all in. The benchmark table should be regenerated if the re-tuning in #9 changes the leaf limit.
 - [#2](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/2) Precompute the recurrence coefficients in `harmonics`: not planned. `harmonics` is only about 8% of the time and the square roots and division inside it are negligible.
 - [#11](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/11) Tighten the M2L inner loop: not planned. The best variant was about 7% faster, below the 10–15% estimate and not worth the complexity. [#5](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/5) would replace this sum.
 
@@ -123,7 +124,6 @@ Work is tracked as GitHub issues. State as of 2026-11-29.
 - [#6](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/6) Speed up P2P (Newton's third law, a direct `1/r³`, contiguous arrays, SIMD)
 - [#8](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/8) Reuse buffers, then an arena / struct-of-arrays layout (a large rewrite, later)
 - [#9](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/9) Re-tune the leaf limit and θ. The benchmark now reports error and compares at equal error; the re-tuning is not done.
-- [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) Document the FMM in this README (mostly done; the rest follows the re-tuning)
 - [#12](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/12) Choose the random distribution of the bodies (evaluation, not FMM)
 
 The last profile (at order 2, after #1 and before #7 changed the separation rule) put M2L at about 40% of the time, P2P at 34% and `harmonics` at 9%. Re-profile before picking the next item.
