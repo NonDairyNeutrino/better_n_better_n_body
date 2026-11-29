@@ -35,11 +35,25 @@ See `src/fmm.rs` and `src/fmm/`. For the idea in everyday terms see `src/fmm/REA
 ## Running
 
 ```sh
-cargo run --release   # times direct, Barnes-Hut and the FMM
-cargo test            # unit tests, FMM and Barnes-Hut accuracy against direct summation
+cargo build --release
+./target/release/direct                    # direct summation, one run
+./target/release/bh  --theta 0.5           # Barnes-Hut at opening angle 0.5
+./target/release/fmm --order 4             # FMM at expansion order 4
+cargo test                                 # unit tests, FMM and Barnes-Hut accuracy against direct summation
 ```
 
-`main` simulates 100,000 random bodies for 10 steps (`dt` = 0.1) and prints the wall-clock time for direct summation, for Barnes-Hut at θ = 0.4, 0.6, 0.8 and 1.0, and for the FMM at order 2. The direct run takes several minutes at this size. Use `--release`: debug builds are far too slow to say anything meaningful about performance. The parameters (body count, time step, total time, order) are constants in `main` in `src/main.rs`.
+Each method is its own binary, so you can run it, time it or profile it alone. They all take the same problem options: `--n` (default 100000), `--seed` (0), `--dt` (0.1) and `--total-time` (1.0). Use `--release`: debug builds are far too slow to say anything meaningful about performance.
+
+### Comparing methods
+
+```sh
+cargo run --release --bin bench                       # sweep; writes results/<commit>.csv
+cargo run --release --bin compare -- results/*.csv    # writes plots/*.svg
+```
+
+`bench` times one full time step of every method over a range of N and parameters (`--ns`, `--thetas`, `--orders`, `--repeats`, `--out`). It also measures each method's error against a **full direct sum over every body**, which is why the largest N dominates the runtime: the default sweep takes about three minutes on one machine. Each run is saved as a CSV named for the git commit (with `-dirty` if the tree had uncommitted changes), so results from different commits can be overlaid.
+
+`compare` reads any number of those CSVs and draws log-log plots: time against N for each method, and error against time at each N. Pass several files to compare commits. The error plot is the one to read: at the same error, the lower curve is the faster method.
 
 ### With Docker
 
@@ -49,7 +63,7 @@ Each [release](https://github.com/NonDairyNeutrino/better_n_better_n_body/releas
 docker run --rm ghcr.io/nondairyneutrino/better_n_better_n_body
 ```
 
-This runs the same thing as `cargo run --release`, with the same settings, so it prints nothing for the first several minutes while direct summation runs. Expect about ten minutes in total, depending on your machine. To pin a version, use a tag such as `ghcr.io/nondairyneutrino/better_n_better_n_body:0.1.0`. The image is built for `linux/amd64` only.
+This runs `bench` with its defaults and prints progress to stderr. The other binaries are in the image too: `docker run --rm --entrypoint fmm ghcr.io/nondairyneutrino/better_n_better_n_body --order 4`. To pin a version, use a tag such as `ghcr.io/nondairyneutrino/better_n_better_n_body:0.1.0`. The image is built for `linux/amd64` only.
 
 To build the image yourself:
 
@@ -60,34 +74,23 @@ docker run --rm better-n-better-n-body
 
 ## Benchmarks
 
-What `main` prints: 100,000 uniform random bodies, 10 steps (`dt` = 0.1, total time 1.0), release build, a single run on one machine.
+Output of `bench`: 100,000 uniform random bodies, **one force evaluation** (a single time step with the bodies at their starting positions), release build, median of 3 runs for Barnes-Hut and the FMM and a single run for direct summation, one machine. The error is measured against direct summation over all 100,000 bodies. "RMS error" is the root-mean-square force error relative to the root-mean-square force; "worst-body error" is the largest relative error on any single body.
 
-| Method              | Time  | Speedup vs. direct | Error    |
-| ------------------- | ----- | ------------------ | -------- |
-| Direct              | 456 s | 1.0×               | 0        |
-| Barnes-Hut, θ = 0.4 | 61 s  | 7.5×               | 1.9×10⁻³ |
-| Barnes-Hut, θ = 0.6 | 25 s  | 18×                | 5.8×10⁻³ |
-| Barnes-Hut, θ = 0.8 | 13 s  | 35×                | 1.2×10⁻² |
-| Barnes-Hut, θ = 1.0 | 8 s   | 57×                | 2.3×10⁻² |
-| FMM, order 2        | 36 s  | 13×                | 6.0×10⁻³ |
+| Method              | Time    | Speedup vs. direct | RMS error | Worst-body error |
+| ------------------- | ------- | ------------------ | --------- | ---------------- |
+| Direct | 41.5 s | 1× | 0 | 0 |
+| Barnes-Hut, θ = 0.3 | 9.5 s | 4× | 9.5×10⁻⁴ | 2.5×10⁻² |
+| Barnes-Hut, θ = 0.5 | 2.7 s | 16× | 3.5×10⁻³ | 7.8×10⁻² |
+| Barnes-Hut, θ = 0.7 | 1.2 s | 35× | 8.0×10⁻³ | 2.0×10⁻¹ |
+| Barnes-Hut, θ = 1 | 538 ms | 77× | 2.1×10⁻² | 5.5×10⁻¹ |
+| FMM, order 2 | 518 ms | 80× | 2.2×10⁻² | 1.6×10⁰ |
+| FMM, order 4 | 1.9 s | 22× | 2.7×10⁻³ | 5.1×10⁻² |
+| FMM, order 6 | 5.8 s | 7× | 9.1×10⁻⁴ | 2.5×10⁻² |
+| FMM, order 8 | 14.9 s | 3× | 3.5×10⁻⁴ | 8.2×10⁻³ |
 
-`main` does not report the error. It is the relative root-mean-square difference from direct summation for one force evaluation, measured separately on a 20,000-body system, because direct summation at 100,000 bodies is slow. These are single runs, and the bodies move during the run, so the tree changes from step to step. Expect repeated runs to differ by about 10% or more.
+Compare methods at equal error, not at equal settings. At the coarsest setting the two are tied (θ = 1.0 and order 2 both take about 0.5 s and give about 2×10⁻²). From there the FMM pulls ahead: order 4 (1.9 s, 2.7×10⁻³) is both faster and more accurate than θ = 0.5 (2.7 s, 3.5×10⁻³), and order 6 (5.8 s, 9.1×10⁻⁴) beats θ = 0.3 (9.5 s, 9.5×10⁻⁴) by about 1.6×. The RMS error hides outliers: at order 2 the worst body is off by more than 100%, against 55% for θ = 1.0.
 
-Time and accuracy together, for **one force evaluation** of 100,000 uniform random bodies (the first step, with no time stepping), release build, one machine. Repeated single evaluations varied by about ±10%, and the per-step times in the run above are up to about 40% higher than these.
-
-| Method              | Time    | Error   |
-| ------------------- | ------- | ------- |
-| Direct              | 41.6 s  | 0       |
-| Barnes-Hut, θ = 0.3 | 10.6 s  | 9.7×10⁻⁴ |
-| Barnes-Hut, θ = 0.4 | 5.3 s   | 1.9×10⁻³ |
-| Barnes-Hut, θ = 0.5 | 3.0 s   | 3.7×10⁻³ |
-| Barnes-Hut, θ = 0.6 | 1.8 s   | 5.8×10⁻³ |
-| FMM, order 1        | 1.8 s   | 4.5×10⁻² |
-| FMM, order 2        | 3.4 s   | 6.0×10⁻³ |
-| FMM, order 3        | 6.8 s   | 1.1×10⁻³ |
-| FMM, order 4        | 14.2 s  | 1.9×10⁻⁴ |
-
-Compare methods at equal error, not at equal settings. At moderate accuracy (about 5×10⁻³) Barnes-Hut is faster: θ = 0.6 in 1.8 s against 3.4 s for order 2 here, and 25 s against 36 s in the full run above. The FMM at order 2 takes about as long as Barnes-Hut at θ = 0.5 but is less accurate. At finer accuracy the FMM is ahead (order 3 in 6.8 s against Barnes-Hut at θ = 0.3 in 10.6 s, for about the same error), but `main` only runs order 2, so the full run does not show it. The FMM has not been tuned yet; see the roadmap.
+These are single sweeps on one machine, so expect differences of 10% or more between runs, and treat gaps smaller than that as ties. The previous version of this table showed the FMM at order 2 taking 3.4 s with an error of 6×10⁻³. The FMM has been optimized since, and the separation rule has changed (`SEPARATION`, commit `f10c49d`), so the old FMM rows are no longer comparable. Run `bench` on your own machine for numbers you can trust; the time-against-N plots (`compare`) show how each method scales.
 
 ## Roadmap
 
@@ -122,7 +125,14 @@ Planned work on the Fast Multipole Method, in the order it is intended to be don
 
 ```text
 src/
-├── main.rs            benchmark driver
+├── lib.rs             crate root: docs and module list
+├── cli.rs             argument parsing shared by the binaries
+├── bin/
+│   ├── direct.rs      run direct summation once
+│   ├── bh.rs          run Barnes-Hut once
+│   ├── fmm.rs         run the FMM once
+│   ├── bench.rs       sweep all methods, write results/<commit>.csv
+│   └── compare.rs     plot one or more result files
 ├── shared.rs          Vec3, gravity, RNG, test helpers
 ├── shared/
 │   ├── body.rs        Body (mass, position, velocity)
