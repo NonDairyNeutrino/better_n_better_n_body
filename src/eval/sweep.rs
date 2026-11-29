@@ -20,6 +20,10 @@ use crate::{
 };
 use std::{fmt::Debug, str::FromStr, time::Instant};
 
+/// The default values of N: a 1-2-5 series, three per decade, so the time-against-N
+/// curves bend gradually instead of showing only a few corners.
+const DEFAULT_NS: &str = "1000,2000,5000,10000,20000,50000,100000";
+
 /// What to sweep over.
 pub struct SweepConfig {
     pub base: Problem,
@@ -38,7 +42,7 @@ impl SweepConfig {
     pub fn from_args(args: &Args) -> SweepConfig {
         SweepConfig {
             base: args.problem(),
-            ns: list(args, "ns", "1000,10000,100000"),
+            ns: list(args, "ns", DEFAULT_NS),
             thetas: list(args, "thetas", "0.3,0.5,0.7,1.0"),
             orders: list(args, "orders", "2,4,6,8"),
             repeats: args.get::<usize>("repeats", 3).max(1),
@@ -364,6 +368,19 @@ mod tests {
     fn the_defaults_are_three_steps_and_three_repeats() {
         let config = SweepConfig::from_args(&Args::parse(std::iter::empty()));
         assert_eq!((config.steps, config.repeats), (3, 3));
+    }
+
+    #[test]
+    fn the_default_ns_are_a_dense_increasing_series() {
+        let ns = SweepConfig::from_args(&Args::parse(std::iter::empty())).ns;
+        assert!(ns.len() >= 7, "{ns:?}");
+        assert!(ns.windows(2).all(|w| w[0] < w[1]), "{ns:?}");
+        // no gap bigger than a factor of 2.5 between neighbours
+        assert!(
+            ns.windows(2).all(|w| w[1] as f64 / w[0] as f64 <= 2.5),
+            "{ns:?}"
+        );
+        assert_eq!((ns[0], *ns.last().unwrap()), (1000, 100_000));
     }
 
     #[test]

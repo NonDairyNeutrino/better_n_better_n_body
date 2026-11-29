@@ -1,6 +1,6 @@
 //! Runs the sweep and writes `results/<commit>.csv`, without comparing.
 //!
-//! Usage: `bench [--ns 1000,10000,100000] [--thetas 0.3,0.5,0.7,1.0]
+//! Usage: `bench [--ns 1000,2000,5000,10000,20000,50000,100000] [--thetas 0.3,0.5,0.7,1.0]
 //!               [--orders 2,4,6,8] [--repeats 3] [--out results] [--seed 0] [--dt 0.1]`
 //!
 //! Most of the time you want the default command (`cargo run --release`), which
