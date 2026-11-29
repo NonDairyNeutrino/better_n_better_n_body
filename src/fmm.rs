@@ -48,13 +48,14 @@ mod test_util;
 mod tree;
 use crate::shared::{Body, System, Vec3};
 use tree::FmmTree;
+pub use tree::MAX_LEAF_BODIES;
 
 /// One FMM time step: build the tree, run the up / across / down passes, then
 /// move the bodies with the accelerations that come out.
-fn simulate_step(bodies: &mut [Body], time_step: f64, p: usize) {
+fn simulate_step(bodies: &mut [Body], time_step: f64, p: usize, leaf_limit: usize) {
     // calculate accelerations
     let system: System = System::from_bodies(bodies);
-    let mut tree: FmmTree = FmmTree::new(system, p);
+    let mut tree: FmmTree = FmmTree::with_leaf_limit(system, p, leaf_limit);
     // other steps
     tree.accumulate_mass_distribution();
     tree.assemble_potential();
@@ -75,10 +76,23 @@ fn simulate_step(bodies: &mut [Body], time_step: f64, p: usize) {
 /// The same input assumptions as [`barnes_hut::simulate`](crate::barnes_hut::simulate)
 /// apply: positive masses, and no two bodies at the same position.
 pub fn simulate(system: &mut [Body], time_step: f64, total_time: f64, p: usize) {
+    simulate_with_leaf_limit(system, time_step, total_time, p, MAX_LEAF_BODIES);
+}
+
+/// Like [`simulate`], but a cell is split only when it holds more than
+/// `leaf_limit` bodies. Larger leaves mean more direct summation and fewer cell
+/// conversions; the best value depends on `p`.
+pub fn simulate_with_leaf_limit(
+    system: &mut [Body],
+    time_step: f64,
+    total_time: f64,
+    p: usize,
+    leaf_limit: usize,
+) {
     let nsteps: u64 = (total_time / time_step).floor() as u64;
     for step in 0..nsteps {
         eprint!("simulating step {step}/{nsteps}\r");
-        simulate_step(system, time_step, p);
+        simulate_step(system, time_step, p, leaf_limit);
     }
 }
 
@@ -119,7 +133,7 @@ mod tests {
     fn fmm_accelerations(bodies: &[Body], p: usize) -> Vec<Vec3> {
         const DT: f64 = 1.0;
         let mut stepped: Vec<Body> = bodies.to_vec();
-        simulate_step(&mut stepped, DT, p);
+        simulate_step(&mut stepped, DT, p, MAX_LEAF_BODIES);
         stepped.iter().map(|b| b.vel.map(|v| v / DT)).collect()
     }
 
@@ -225,7 +239,7 @@ mod tests {
 
     #[test]
     fn raising_the_order_shrinks_the_error() {
-        let bodies = uneven(800, 2400, 21);
+        let bodies = uneven(1600, 4800, 21);
         let want = newton(&bodies);
         let errors: Vec<f64> = (1..=4)
             .map(|p| relative_error(&fmm_accelerations(&bodies, p), &want))
@@ -271,7 +285,7 @@ mod tests {
         // means a slot was never filled.
         let mut bodies = at_rest(400, 32);
         let before = bodies.clone();
-        simulate_step(&mut bodies, 0.01, 2);
+        simulate_step(&mut bodies, 0.01, 2, MAX_LEAF_BODIES);
         for (a, b) in bodies.iter().zip(&before) {
             assert!(
                 a.vel.iter().any(|v| *v != 0.0),

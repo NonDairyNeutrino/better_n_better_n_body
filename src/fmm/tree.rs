@@ -15,7 +15,7 @@ use crate::shared::{Body, ORIGIN, System, Vec3};
 ///
 /// Larger leaves mean more direct (P2P) work and fewer, cheaper cell
 /// conversions; smaller leaves do the opposite.
-const MAX_LEAF_BODIES: usize = 64;
+pub const MAX_LEAF_BODIES: usize = 128;
 
 /// One cell of the FMM octree.
 ///
@@ -58,7 +58,7 @@ pub struct FmmTree<'a> {
     acceleration: RefCell<Vec<Vec3>>,
 }
 impl<'a> FmmTree<'a> {
-    /// Builds the tree for `system` with expansions of order `p` and the default leaf size of 64 bodies.
+    /// Builds the tree for `system` with expansions of order `p` and the default leaf size (`MAX_LEAF_BODIES`).
     ///
     /// The expansions start at zero; the passes below fill them in.
     pub fn new(system: System<'a>, p: usize) -> FmmTree<'a> {
@@ -1390,7 +1390,7 @@ mod tests {
     #[test]
     fn every_node_ends_up_with_its_own_field_plus_its_parents_shifted_to_it() {
         let p = 3;
-        let bodies = random_bodies(8, 700);
+        let bodies = random_bodies(8, 2500);
         let tree = production_tree_of(&bodies, p);
         let nodes = all_nodes(&tree);
         assert!(
@@ -1429,7 +1429,7 @@ mod tests {
         // Only the root has a field. If a grandchild read its parent before the
         // parent had inherited, it would get nothing.
         let p = 2;
-        let bodies = random_bodies(9, 700);
+        let bodies = random_bodies(9, 2500);
         let tree = production_tree_of(&bodies, p);
         assert!(depth(&tree) >= 2);
         *tree.external_potential.borrow_mut() = field(p, 0.4);
@@ -1495,7 +1495,7 @@ mod tests {
         // down the whole tree to a closed-form answer.
         let p = 3;
         let u = 0.8;
-        let bodies = random_bodies(12, 700);
+        let bodies = random_bodies(12, 2500);
         let tree = production_tree_of(&bodies, p);
         assert!(depth(&tree) >= 2);
         let mut quadratic = SolidHarmonic::regular(p);

@@ -14,7 +14,7 @@ Better and better algorithms for simulating gravitational N-body systems, in Rus
 
 **Barnes-Hut** builds an octree each step and treats a distant cell as one point mass at its center of mass, so a body needs about log N interactions. A cell is approximated when `cell width <= θ × distance to its center of mass` (θ is `resolution` in the code). θ = 0 matches direct summation; larger θ is faster and less accurate. See `src/barnes_hut.rs`, `src/barnes_hut/tree.rs`.
 
-**Fast Multipole Method** does Barnes-Hut's repeated far-cell work once per cell, as a smooth field every body in the cell reads; near neighbours are summed directly. Each step: build the tree (cells split above 64 bodies); up (P2M, M2M); across (far cell pairs convert via M2L, near leaves sum via P2P); down (L2L, then L2P to each body). A higher order `p` (the `order` argument of `fmm::simulate`) is slower and more accurate. Two constants in `src/fmm/tree.rs` matter: `MAX_LEAF_BODIES` (64) and `SEPARATION` (1.5, the gap between two cells in units of the sum of their half-widths needed for far-field conversion; touching cells are always summed directly). See `src/fmm.rs` and `src/fmm/`; for the idea in everyday terms `src/fmm/README.md`; for the physics in words `src/fmm/PHYSICS.md` and `PHYSICS.md`.
+**Fast Multipole Method** does Barnes-Hut's repeated far-cell work once per cell, as a smooth field every body in the cell reads; near neighbours are summed directly. Each step: build the tree (cells split above 128 bodies); up (P2M, M2M); across (far cell pairs convert via M2L, near leaves sum via P2P); down (L2L, then L2P to each body). A higher order `p` (the `order` argument of `fmm::simulate`) is slower and more accurate. Two constants in `src/fmm/tree.rs` matter: `MAX_LEAF_BODIES` (128, chosen in #9 by sweeping 16 to 512 at orders 2 to 6: orders 4 and above are up to 2× faster at 128 to 256 than at 64, order 2 is about 1.3× slower; override with `--leaf-limit` in `bench` and `fmm`) and `SEPARATION` (1.5, the gap between two cells in units of the sum of their half-widths needed for far-field conversion; touching cells are always summed directly). See `src/fmm.rs` and `src/fmm/`; for the idea in everyday terms `src/fmm/README.md`; for the physics in words `src/fmm/PHYSICS.md` and `PHYSICS.md`.
 
 ## Running
 
@@ -80,29 +80,29 @@ From `results/baseline.csv`: uniform random bodies, 3 steps (`dt` = 0.1), releas
 
 | Method | Time per step | Speedup vs. direct | RMS error | Worst-body error |
 | ------ | ------------- | ------------------ | --------- | ---------------- |
-| Direct | 50.8 s | 1× | 0 | 0 |
-| Barnes-Hut, θ = 0.5 | 3.5 s | 14× | 3.5×10⁻³ | 7.8×10⁻² |
-| Barnes-Hut, θ = 1 | 758 ms | 67× | 2.1×10⁻² | 5.5×10⁻¹ |
-| FMM, order 2 | 566 ms | 90× | 2.2×10⁻² | 1.6×10⁰ |
-| FMM, order 4 | 2.1 s | 25× | 2.7×10⁻³ | 5.1×10⁻² |
-| FMM, order 6 | 6.4 s | 8× | 9.1×10⁻⁴ | 2.5×10⁻² |
+| Direct | 43.5 s | 1× | 0 | 0 |
+| Barnes-Hut, θ = 0.5 | 3.3 s | 13× | 3.5×10⁻³ | 7.8×10⁻² |
+| Barnes-Hut, θ = 1 | 702 ms | 62× | 2.1×10⁻² | 5.5×10⁻¹ |
+| FMM, order 2 | 872 ms | 50× | 2.2×10⁻² | 2.0×10⁰ |
+| FMM, order 4 | 1.4 s | 30× | 2.8×10⁻³ | 1.3×10⁻¹ |
+| FMM, order 6 | 2.9 s | 15× | 9.0×10⁻⁴ | 4.5×10⁻² |
 
 Time to reach a fixed RMS error, from `compare` (some rows omitted):
 
 | N | Error | Barnes-Hut | FMM | FMM advantage |
 | - | ----- | ---------- | --- | ------------- |
-| 2,000 | 1.0×10⁻² | 26 ms | 50 ms | 0.52× |
-| 10,000 | 1.0×10⁻² | 67 ms | 84 ms | 0.80× |
-| 20,000 | 3.0×10⁻³ | 375 ms | 302 ms | 1.24× |
-| 50,000 | 1.0×10⁻² | 621 ms | 435 ms | 1.43× |
-| 50,000 | 3.0×10⁻³ | 1.7 s | 764 ms | 2.28× |
-| 100,000 | 1.0×10⁻³ | 13.2 s | 5.8 s | 2.28× |
+| 2,000 | 1.0×10⁻² | 33 ms | 154 ms | 0.21× |
+| 10,000 | 1.0×10⁻² | 82 ms | 95 ms | 0.85× |
+| 20,000 | 3.0×10⁻³ | 450 ms | 295 ms | 1.53× |
+| 50,000 | 1.0×10⁻² | 519 ms | 416 ms | 1.25× |
+| 50,000 | 3.0×10⁻³ | 1.5 s | 610 ms | 2.43× |
+| 100,000 | 1.0×10⁻³ | 10.5 s | 2.8 s | 3.81× |
 
-**The winner depends on N.** At 2,000 to 10,000 bodies Barnes-Hut is faster (the FMM takes 1.2 to 1.9 times as long at 10⁻²), because the FMM's expansions and tables cost more than they save while the tree is small. They cross over near 20,000 bodies. From 50,000 the FMM wins clearly: about 1.4 to 1.5 times faster at 10⁻², about 2.2 times at 3×10⁻³ and 10⁻³. RMS error hides outliers: at order 2 the worst body is off by more than 100%.
+**The winner depends on N.** At 2,000 to 10,000 bodies and 10⁻² Barnes-Hut is faster (the FMM takes 1.2 to 4.7 times as long), because the FMM's expansions and tables cost more than they save while the tree is small. They cross over near 20,000 bodies at 10⁻² and near 10,000 at 3×10⁻³. From 50,000 the FMM wins clearly: about 1.2 times faster at 10⁻², 2.4 to 2.7 times at 3×10⁻³ and 2.7 to 3.8 times at 10⁻³. RMS error hides outliers: at order 2 the worst body is off by 200%.
 
 - **Small N is dominated by close encounters.** At N = 1,000 every setting has RMS error of at least 6×10⁻² and it stalls as θ falls or order rises, because some random pair starts very close and step-1 force differences blow up in step 2, so there are no equal-error rows. At N ≥ 10,000 errors are back in the single-step range; `--steps 1` gives the pure force error at any N.
 - **Uniform random bodies are the easy case for an octree.** Clustered inputs may move the crossover; see [#12](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/12).
-- **Noise.** Timings drift between sessions (see above): direct took 50.8 s here against 42.7 s in an earlier identical sweep.
+- **Noise.** Timings drift between sessions (see above): direct took 43.5 s here against 50.8 s in the previous sweep.
 
 ## Roadmap
 
@@ -112,7 +112,8 @@ Work is tracked as GitHub issues. State as of 2026-11-29.
 
 - [#1](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/1) Fuse and scale the M2L table without `powi` or `isqrt`: done. About 5–6% faster; the 12–14% estimate was a ceiling.
 - [#7](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/7) Fewer M2L conversions per cell: done. `well_separated` now uses `SEPARATION = 1.5` in place of the old sphere rule. That is about 2× faster for errors of 3×10⁻³ and above, a tie near 10⁻³ and slower below 2×10⁻⁴, and it beats Barnes-Hut at equal error.
-- [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) Document the FMM in this README: done. The FMM section, layout, `PHYSICS.md` links, equal-error benchmarks and input contract are all in. The benchmark table should be regenerated if the re-tuning in #9 changes the leaf limit.
+- [#10](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/10) Document the FMM in this README: done. The FMM section, layout, `PHYSICS.md` links, equal-error benchmarks and input contract are all in. The benchmark table was regenerated after #9 changed the leaf limit.
+- [#9](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/9) Re-tune the leaf limit and θ: done. Error reporting and equal-error comparison came first. Then `MAX_LEAF_BODIES` went from 64 to 128 after sweeping 16 to 512 at orders 2 to 6 (`--leaf-limit`). At 100,000 bodies order 6 takes 2.9 s instead of 6.4 s and order 4 takes 1.4 s instead of 2.1 s; order 2 is about 1.3 to 1.5× slower, and 128 to 256 are about equal for orders 4 and above. θ is swept (0.3 to 1.0) at equal error.
 - [#2](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/2) Precompute the recurrence coefficients in `harmonics`: not planned. `harmonics` is only about 8% of the time and the square roots and division inside it are negligible.
 - [#11](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/11) Tighten the M2L inner loop: not planned. The best variant was about 7% faster, below the 10–15% estimate and not worth the complexity. [#5](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/5) would replace this sum.
 
@@ -123,7 +124,6 @@ Work is tracked as GitHub issues. State as of 2026-11-29.
 - [#5](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/5) Plane-wave M2L, O(p²) per interaction (likely pays off only from order 6 or so)
 - [#6](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/6) Speed up P2P (Newton's third law, a direct `1/r³`, contiguous arrays, SIMD)
 - [#8](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/8) Reuse buffers, then an arena / struct-of-arrays layout (a large rewrite, later)
-- [#9](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/9) Re-tune the leaf limit and θ. The benchmark now reports error and compares at equal error; the re-tuning is not done.
 - [#12](https://github.com/NonDairyNeutrino/better_n_better_n_body/issues/12) Choose the random distribution of the bodies (evaluation, not FMM)
 
 The last profile (at order 2, after #1 and before #7 changed the separation rule) put M2L at about 40% of the time, P2P at 34% and `harmonics` at 9%. Re-profile before picking the next item.

@@ -45,6 +45,14 @@ pub fn options() -> Vec<Opt> {
             format!("FMM expansion orders (default {DEFAULT_ORDERS})"),
         ),
         Opt::value(
+            "leaf-limit",
+            "L",
+            format!(
+                "FMM: split a cell only above L bodies (default {})",
+                fmm::MAX_LEAF_BODIES
+            ),
+        ),
+        Opt::value(
             "repeats",
             "R",
             format!("runs per configuration; the median is kept (default {DEFAULT_REPEATS})"),
@@ -74,6 +82,8 @@ pub struct SweepConfig {
     pub ns: Vec<usize>,
     pub thetas: Vec<f64>,
     pub orders: Vec<usize>,
+    /// FMM leaf limit: a cell is split only when it holds more bodies than this.
+    pub leaf_limit: usize,
     /// Runs per configuration; at least 1.
     pub repeats: usize,
     /// Time steps per run; at least 1.
@@ -89,6 +99,7 @@ impl SweepConfig {
             ns: list(args, "ns", DEFAULT_NS),
             thetas: list(args, "thetas", DEFAULT_THETAS),
             orders: list(args, "orders", DEFAULT_ORDERS),
+            leaf_limit: args.get::<usize>("leaf-limit", fmm::MAX_LEAF_BODIES).max(1),
             repeats: args.get::<usize>("repeats", DEFAULT_REPEATS).max(1),
             steps: args.get::<usize>("steps", DEFAULT_STEPS).max(1),
         }
@@ -98,6 +109,7 @@ impl SweepConfig {
     /// A baseline recorded with different ones is not comparable.
     pub fn settings(&self) -> Vec<(String, String)> {
         [
+            ("leaf_limit", self.leaf_limit.to_string()),
             ("steps", self.steps.to_string()),
             ("repeats", self.repeats.to_string()),
             ("dt", self.base.dt.to_string()),
@@ -228,7 +240,7 @@ pub fn run(config: &SweepConfig) -> Vec<Row> {
         for &order in &config.orders {
             eprintln!("n = {n}: fmm order = {order}");
             let (t, acc) = measure(&initial, dt, steps, repeats, &|b| {
-                fmm::simulate(b, dt, total_time, order)
+                fmm::simulate_with_leaf_limit(b, dt, total_time, order, config.leaf_limit)
             });
             let (rms, max) = errors(&reference, &acc);
             push("fmm", order as f64, n, t, rms, max);
@@ -331,6 +343,7 @@ mod tests {
             ns: vec![n],
             thetas: vec![0.3, 0.9],
             orders,
+            leaf_limit: fmm::MAX_LEAF_BODIES,
             repeats: 1,
             steps,
         }
@@ -354,10 +367,10 @@ mod tests {
 
     #[test]
     fn a_tighter_setting_gives_a_smaller_error() {
-        // N = 500, not smaller: below about 64 bodies per cell the FMM tree has no
+        // N = 1500, not smaller: below about 128 bodies per cell the FMM tree has no
         // well-separated cells, so everything is summed directly and the error is
         // round-off at every order (3.7e-16 at N = 150).
-        let rows = run(&tiny_config(500, 1, vec![2, 6]));
+        let rows = run(&tiny_config(1500, 1, vec![2, 6]));
         let err = |m: &str, p: f64| {
             rows.iter()
                 .find(|r| r.method == m && r.param == p)
@@ -403,6 +416,10 @@ mod tests {
                 .find(|(key, _)| key == k)
                 .map(|(_, v)| v.as_str())
         };
+        assert_eq!(
+            get("leaf_limit"),
+            Some(fmm::MAX_LEAF_BODIES.to_string().as_str())
+        );
         assert_eq!(get("steps"), Some("3"));
         assert_eq!(get("repeats"), Some("1"));
         assert_eq!(get("dt"), Some("0.05"));
