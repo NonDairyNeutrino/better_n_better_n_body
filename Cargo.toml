@@ -8,3 +8,4 @@ repository = "https://github.com/NonDairyNeutrino/better_n_better_n_body"
 readme = "README.md"
 
 [dependencies]
+plotters = { version = "0.3.7", default-features = false, features = ["svg_backend", "line_series", "point_series"] }
