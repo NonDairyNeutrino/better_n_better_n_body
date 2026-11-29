@@ -12,7 +12,7 @@
 //!
 //! The comparison is also available on its own as `compare`. See `--help`.
 use better_n_better_n_body::{
-    cli::{self, Args},
+    cli::{Command, Opt},
     eval::{
         report,
         results::{DEFAULT_BASELINE, Results},
@@ -22,7 +22,7 @@ use better_n_better_n_body::{
 use std::path::Path;
 
 fn run() -> Result<(), String> {
-    let args = Args::from_env();
+    let args = command().args();
     let config = SweepConfig::from_args(&args);
     let out: String = args.get("out", "results".to_string());
     let plots: String = args.get("plots", "plots".to_string());
@@ -50,26 +50,32 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
-    cli::help_if_asked(|| {
-        format!(
-            "better-n-better-n-body: sweep every method, save the run, and compare it with
+fn command() -> Command {
+    let mut options = vec![
+        Opt::flag(
+            "set-baseline",
+            "save this run as the baseline instead of comparing",
+        ),
+        Opt::value(
+            "baseline",
+            "FILE",
+            format!("baseline file (default {DEFAULT_BASELINE})"),
+        ),
+        Opt::value("out", "DIR", "results directory (default results)"),
+        Opt::value("plots", "DIR", "plots directory (default plots)"),
+    ];
+    options.extend(sweep::options());
+    Command {
+        summary: "better-n-better-n-body: sweep every method, save the run, and compare it with
 the baseline. Takes about 20 minutes with the defaults; for a quick look use
---ns 10000,100000 --steps 1 --repeats 1.
+--ns 10000,100000 --steps 1 --repeats 1.",
+        usage: "cargo run --release -- [OPTIONS]",
+        options,
+        positional: false,
+    }
+}
 
-Usage: cargo run --release -- [OPTIONS]
-
-Options:
-  --set-baseline     save this run as the baseline instead of comparing
-  --baseline FILE    baseline file (default {DEFAULT_BASELINE})
-  --out DIR          results directory (default results)
-  --plots DIR        plots directory (default plots)
-{}
-{}",
-            sweep::sweep_options(),
-            cli::HELP_OPTION
-        )
-    });
+fn main() {
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);

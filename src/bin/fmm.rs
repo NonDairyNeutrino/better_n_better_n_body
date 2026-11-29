@@ -1,25 +1,23 @@
 //! Fast Multipole Method, run once. See `fmm --help`.
 use better_n_better_n_body::{
-    cli::{self, Args},
+    cli::{self, Command, Opt},
     fmm,
 };
 
 fn main() {
-    cli::help_if_asked(|| {
-        format!(
-            "fmm: run the Fast Multipole Method once and print the time.
-
-Usage: fmm [OPTIONS]
-
-Options:
-  --order P          expansion order: higher is slower and more accurate (default 5)
-{}
-{}",
-            cli::PROBLEM_OPTIONS,
-            cli::HELP_OPTION
-        )
-    });
-    let args = Args::from_env();
+    let mut options = vec![Opt::value(
+        "order",
+        "P",
+        "expansion order: higher is slower and more accurate (default 5)",
+    )];
+    options.extend(cli::problem_options());
+    let args = Command {
+        summary: "fmm: run the Fast Multipole Method once and print the time.",
+        usage: "fmm [OPTIONS]",
+        options,
+        positional: false,
+    }
+    .args();
     let problem = args.problem();
     let order: usize = args.get("order", 5);
     cli::run(&format!("fmm order={order}"), &problem, |b| {

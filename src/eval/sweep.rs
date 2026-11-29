@@ -14,7 +14,7 @@
 use super::results::Row;
 use crate::{
     barnes_hut,
-    cli::{Args, Problem},
+    cli::{Args, DEFAULT_DT, DEFAULT_HALF_WIDTH, DEFAULT_SEED, Opt, Problem},
     direct, fmm,
     shared::{Body, Vec3},
 };
@@ -28,17 +28,44 @@ const DEFAULT_ORDERS: &str = "2,4,6,8";
 const DEFAULT_REPEATS: usize = 3;
 const DEFAULT_STEPS: usize = 3;
 
-/// The sweep options, for the help text. The defaults are the real ones.
-pub fn sweep_options() -> String {
-    format!(
-        "  --ns LIST          values of N (default {DEFAULT_NS})
-  --thetas LIST      Barnes-Hut opening angles (default {DEFAULT_THETAS})
-  --orders LIST      FMM expansion orders (default {DEFAULT_ORDERS})
-  --repeats R        runs per configuration; the median is kept (default {DEFAULT_REPEATS})
-  --steps K          time steps per run (default {DEFAULT_STEPS})
-  --dt DT            time step size (default 0.1)
-  --seed S           random seed (default 0)"
-    )
+/// Every option the sweep reads, with its default, for [`Command`](crate::cli::Command) to check and
+/// document. It does not include `--n` or `--total-time`: the sweep takes its
+/// sizes from `--ns` and its length from `--steps`.
+pub fn options() -> Vec<Opt> {
+    vec![
+        Opt::value("ns", "LIST", format!("values of N (default {DEFAULT_NS})")),
+        Opt::value(
+            "thetas",
+            "LIST",
+            format!("Barnes-Hut opening angles (default {DEFAULT_THETAS})"),
+        ),
+        Opt::value(
+            "orders",
+            "LIST",
+            format!("FMM expansion orders (default {DEFAULT_ORDERS})"),
+        ),
+        Opt::value(
+            "repeats",
+            "R",
+            format!("runs per configuration; the median is kept (default {DEFAULT_REPEATS})"),
+        ),
+        Opt::value(
+            "steps",
+            "K",
+            format!("time steps per run (default {DEFAULT_STEPS})"),
+        ),
+        Opt::value(
+            "dt",
+            "DT",
+            format!("time step size (default {DEFAULT_DT:?})"),
+        ),
+        Opt::value("seed", "S", format!("random seed (default {DEFAULT_SEED})")),
+        Opt::value(
+            "half-width",
+            "W",
+            format!("half-width of the cube the bodies fill (default {DEFAULT_HALF_WIDTH:?})"),
+        ),
+    ]
 }
 
 /// What to sweep over.
@@ -213,6 +240,7 @@ pub fn run(config: &SweepConfig) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::Command;
 
     fn body_with_velocity(vel: Vec3) -> Body {
         Body { vel, ..Body::new() }
@@ -400,17 +428,74 @@ mod tests {
         assert_eq!((ns[0], *ns.last().unwrap()), (1000, 100_000));
     }
 
+    fn sweep_command() -> Command {
+        Command {
+            summary: "",
+            usage: "",
+            options: options(),
+            positional: false,
+        }
+    }
+
     #[test]
     fn the_sweep_help_lists_the_real_defaults() {
-        let help = sweep_options();
+        let help = sweep_command().help();
         let config = SweepConfig::from_args(&Args::parse(std::iter::empty()));
         for default in [DEFAULT_NS, DEFAULT_THETAS, DEFAULT_ORDERS] {
             assert!(help.contains(default), "{default} missing from the help");
         }
         assert!(help.contains(&format!("(default {})", config.repeats)));
         assert!(help.contains(&format!("(default {})", config.steps)));
-        assert!(help.contains(&format!("(default {})", config.base.dt)));
+        assert!(help.contains(&format!("(default {:?})", config.base.dt)));
         assert!(help.contains(&format!("(default {})", config.base.seed)));
+    }
+
+    #[test]
+    fn every_option_the_sweep_reads_is_accepted_by_the_command_line() {
+        // If `from_args` reads a key that `options` does not declare, that option
+        // would be rejected as unknown, so a real sweep could not be configured.
+        let argv: Vec<String> = [
+            "--ns",
+            "100,200",
+            "--thetas",
+            "0.5",
+            "--orders",
+            "2",
+            "--repeats",
+            "1",
+            "--steps",
+            "2",
+            "--dt",
+            "0.05",
+            "--seed",
+            "4",
+            "--half-width",
+            "2",
+        ]
+        .map(String::from)
+        .to_vec();
+        let args = sweep_command()
+            .parse(&argv)
+            .expect("a declared option was rejected");
+        let config = SweepConfig::from_args(&args);
+        assert_eq!(config.ns, vec![100, 200]);
+        assert_eq!((config.steps, config.repeats, config.base.seed), (2, 1, 4));
+        assert_eq!((config.base.dt, config.base.half_width), (0.05, 2.0));
+    }
+
+    #[test]
+    fn the_sweep_rejects_options_it_ignores_and_suggests_the_right_one() {
+        // `--n` and `--total-time` do nothing in a sweep; they must not be silently accepted
+        let err = sweep_command()
+            .parse(&["--n".to_string(), "5".to_string()])
+            .err()
+            .unwrap();
+        assert!(err.contains("A similar option exists: --ns"), "{err}");
+        assert!(
+            sweep_command()
+                .parse(&["--total-time".to_string(), "1".to_string()])
+                .is_err()
+        );
     }
 
     #[test]

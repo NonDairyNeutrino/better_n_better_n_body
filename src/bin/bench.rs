@@ -3,28 +3,26 @@
 //! Most of the time you want the default command (`cargo run --release`), which
 //! also compares the result with the baseline. See [`better_n_better_n_body::eval::sweep`].
 use better_n_better_n_body::{
-    cli::{self, Args},
+    cli::{Command, Opt},
     eval::{results::Results, sweep},
 };
 
 fn main() {
-    cli::help_if_asked(|| {
-        format!(
-            "bench: time every method over a sweep, check each against a full direct sum,
+    let mut options = sweep::options();
+    options.push(Opt::value(
+        "out",
+        "DIR",
+        "results directory (default results)",
+    ));
+    let args = Command {
+        summary: "bench: time every method over a sweep, check each against a full direct sum,
 and save the run as results/<commit>.csv. It does not compare; the default command
-(cargo run --release) does that.
-
-Usage: bench [OPTIONS]
-
-Options:
-{}
-  --out DIR          results directory (default results)
-{}",
-            sweep::sweep_options(),
-            cli::HELP_OPTION
-        )
-    });
-    let args = Args::from_env();
+(cargo run --release) does that.",
+        usage: "bench [OPTIONS]",
+        options,
+        positional: false,
+    }
+    .args();
     let out: String = args.get("out", "results".to_string());
     let results = {
         let config = sweep::SweepConfig::from_args(&args);
