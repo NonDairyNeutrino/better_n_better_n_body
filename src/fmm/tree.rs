@@ -247,7 +247,15 @@ impl<'a> FmmTree<'a> {
 /// At `1.0` the rule is "not adjacent": cells that touch, even at a corner, are
 /// near, and everything else is far. Larger values demand a wider gap, which is
 /// more accurate and slower, since fewer pairs qualify.
-const SEPARATION: f64 = 1.0;
+///
+/// The value is `1.5`. Cell sizes are powers of two, so for equal-sized cells
+/// every value from `1.0` up to (not including) `2.0` gives the same rule; the
+/// values differ only for cells of different sizes. For those, `1.0` is
+/// noticeably less accurate (the error shrinks slowly with the order), and `1.5`
+/// fixes that for about 7% more time. At N = 100,000 it is the fastest choice
+/// for errors above about 1e-3; for finer errors `2.0` is better. The
+/// measurements are in issue 7.
+const SEPARATION: f64 = 1.5;
 
 /// Whether two cells are far enough apart for the multipole-to-local conversion.
 ///
@@ -1292,12 +1300,11 @@ mod tests {
     }
 
     #[test]
-    fn with_the_not_adjacent_rule_a_cell_converts_with_at_most_189_others() {
-        // The standard interaction list: children of the parent's neighbours that
-        // are not themselves neighbours, 6^3 - 3^3 = 189.
-        if SEPARATION != 1.0 {
-            return;
-        }
+    fn a_cell_converts_with_at_most_189_others() {
+        // The standard interaction list for the "not adjacent" rule: children of
+        // the parent's neighbours that are not themselves neighbours,
+        // 6^3 - 3^3 = 189. The stricter rule in use must not exceed it; the old
+        // sphere rule converted with about a thousand.
         let bodies = random_bodies(78, 6000);
         let tree = production_tree_of(&bodies, 1);
         let (far, _) = expected_pairs(&tree);

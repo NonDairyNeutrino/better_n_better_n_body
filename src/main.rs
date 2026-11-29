@@ -38,21 +38,21 @@ fn main() {
     println!("Simulating {NBODIES} bodies");
 
     // direct simulation
-    println!("Simulating using direct method");
+    // println!("Simulating using direct method");
     let mut start: Instant = Instant::now();
-    direct::simulate(&mut bodies.clone(), TIME_STEP, TOTAL_TIME);
-    println!("direct time: {:?}", Instant::now() - start);
+    // direct::simulate(&mut bodies.clone(), TIME_STEP, TOTAL_TIME);
+    // println!("direct time: {:?}", Instant::now() - start);
 
     // Barnes-Hut
-    for resolution in [0.4_f64, 0.6, 0.8, 1.0] {
-        println!("Simulating using Barnes-Hut with cell limit theta = {resolution}");
-        start = Instant::now();
-        barnes_hut::simulate(&mut bodies.clone(), TIME_STEP, TOTAL_TIME, resolution);
-        println!("Barnes-Hut time: {:?}", Instant::now() - start)
-    }
+    // for resolution in [0.4_f64, 0.6, 0.8, 1.0] {
+    //     println!("Simulating using Barnes-Hut with cell limit theta = {resolution}");
+    //     start = Instant::now();
+    //     barnes_hut::simulate(&mut bodies.clone(), TIME_STEP, TOTAL_TIME, resolution);
+    //     println!("Barnes-Hut time: {:?}", Instant::now() - start)
+    // }
 
     // Fast-Multipole Method
-    let order: usize = 2;
+    let order: usize = 5;
     println!("Simulating using Fast Multipole Method with order {order}");
     start = Instant::now();
     fmm::simulate(&mut bodies.clone(), TIME_STEP, TOTAL_TIME, order);

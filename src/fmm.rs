@@ -100,6 +100,21 @@ mod tests {
             .collect()
     }
 
+    /// A uniform cloud plus a tight clump inside it, all at rest.
+    ///
+    /// The clump makes the tree deep in one place and shallow elsewhere, so
+    /// cells of different sizes meet. A uniform cloud of this size never does,
+    /// and so cannot tell a loose separation rule from a strict one.
+    fn uneven(n_cloud: usize, n_clump: usize, seed: u64) -> Vec<Body> {
+        let mut bodies = at_rest(n_cloud, seed);
+        bodies.extend(
+            bodies_around([0.6, -0.4, 0.3], 0.03, n_clump, seed + 100)
+                .into_iter()
+                .map(|b| Body { vel: [0.0; 3], ..b }),
+        );
+        bodies
+    }
+
     /// The acceleration of every body, read back from one FMM step.
     fn fmm_accelerations(bodies: &[Body], p: usize) -> Vec<Vec3> {
         const DT: f64 = 1.0;
@@ -184,24 +199,33 @@ mod tests {
 
     // ------------------------------------------------------------- approximate
 
-    // The bounds below are about twice the worst error seen over several seeds
-    // (1.3e-1, 3.0e-2, 9.3e-3, 4.2e-3 for p = 1..4, with the "not adjacent" rule), so they catch a real loss of
-    // accuracy without failing on a different random fixture. The reference is
-    // Newton's law summed over every pair.
+    // The bounds below are about twice the worst error seen over six seeds of the
+    // uneven fixture (9.5e-2, 2.3e-2, 8.7e-3, 3.8e-3 for p = 1..4), so they catch
+    // a real loss of accuracy without failing on a different random fixture. The
+    // reference is Newton's law summed over every pair.
+    //
+    // The fixture is uneven on purpose: with it, a separation rule of 1.0 gives
+    // errors that barely improve with the order (2.4e-2 at p = 4) and fail the
+    // bounds, while the rule in use passes.
 
     #[test]
     fn the_error_against_newton_stays_within_a_bound_at_each_order() {
-        let bodies = at_rest(1500, 21);
-        let want = newton(&bodies);
-        for (p, bound) in [(1, 2.6e-1), (2, 6e-2), (3, 1.9e-2), (4, 8.5e-3)] {
-            let err = relative_error(&fmm_accelerations(&bodies, p), &want);
-            assert!(err < bound, "p = {p}: error {err:.3e} exceeds {bound:.1e}");
+        for seed in [21, 22] {
+            let bodies = uneven(800, 2400, seed);
+            let want = newton(&bodies);
+            for (p, bound) in [(1, 2e-1), (2, 5e-2), (3, 1.8e-2), (4, 7.6e-3)] {
+                let err = relative_error(&fmm_accelerations(&bodies, p), &want);
+                assert!(
+                    err < bound,
+                    "seed {seed}, p = {p}: error {err:.3e} exceeds {bound:.1e}"
+                );
+            }
         }
     }
 
     #[test]
     fn raising_the_order_shrinks_the_error() {
-        let bodies = at_rest(1500, 21);
+        let bodies = uneven(800, 2400, 21);
         let want = newton(&bodies);
         let errors: Vec<f64> = (1..=4)
             .map(|p| relative_error(&fmm_accelerations(&bodies, p), &want))
