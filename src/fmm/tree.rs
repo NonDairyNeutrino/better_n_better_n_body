@@ -2,9 +2,11 @@
 
 use std::array::from_fn;
 use std::cell::RefCell;
+use std::ptr;
 
 use crate::fmm::harmonic::SolidHarmonic;
 use crate::fmm::operators::m2l::M2LScalings;
+use crate::fmm::operators::p2p::particle_within;
 use crate::fmm::operators::{
     local_to_local, local_to_particle, multipole_to_local, multipole_to_multipole,
     particle_to_multipole, particle_to_particle,
@@ -143,7 +145,7 @@ impl<'a> FmmTree<'a> {
     ///
     /// ```text
     /// well separated:           convert source's summary into a field over self (M2L)
-    /// both are leaves:          sum their bodies directly (P2P)
+    /// both are leaves:          sum their bodies directly (P2P, see below)
     /// self is a leaf:           recurse into source's children
     /// source is a leaf:         recurse into self's children
     /// otherwise:                split the larger cell (self on a tie) and recurse
@@ -152,18 +154,32 @@ impl<'a> FmmTree<'a> {
     /// Splitting the larger cell keeps the two cells about the same size, so they
     /// become well separated sooner. A cell is never well separated from itself,
     /// so the root-against-itself start always descends.
+    ///
+    /// The traversal reaches every pair of cells in both orders, `(A, B)` and
+    /// `(B, A)`. M2L is one-sided, so each order does its own half. P2P is
+    /// two-sided (Newton's third law): the visit with the lower address does the
+    /// pair and updates both leaves' accelerations, and the other visit does
+    /// nothing. A leaf against itself is done once, by [`particle_within`].
     fn interact(&self, source: &FmmTree, scale: &M2LScalings) {
         if well_separated(&self.system, &source.system) {
             let shift = from_fn(|i| self.system.center[i] - source.system.center[i]);
             *self.external_potential.borrow_mut() +=
                 &multipole_to_local(&source.mass_distribution, shift, scale);
         } else if self.is_leaf() && source.is_leaf() {
-            // if the cells are close enough, just add the bodies directly
-            particle_to_particle(
-                &self.system.bodies,
-                &source.system.bodies,
-                &mut self.acceleration.borrow_mut(),
-            );
+            if ptr::eq(self, source) {
+                particle_within(
+                    self.system.bodies.as_slice(),
+                    &mut self.acceleration.borrow_mut(),
+                );
+            } else if ptr::from_ref(self) < ptr::from_ref(source) {
+                // if the cells are close enough, just add the bodies directly
+                particle_to_particle(
+                    &self.system.bodies,
+                    &source.system.bodies,
+                    &mut self.acceleration.borrow_mut(),
+                    &mut source.acceleration.borrow_mut(),
+                );
+            }
         } else if self.is_leaf() {
             for child in source.children.iter() {
                 self.interact(child, scale);

@@ -1,29 +1,95 @@
 //! P2P: the direct pull of near bodies on each other.
 
-use crate::{
-    direct::calculate_acceleration_from_system,
-    shared::{Body, Vec3},
-};
+use std::array::from_fn;
 
-/// Adds to `out[i]` the acceleration of `targets[i]` caused by every body in `sources`.
+use crate::shared::{Body, ORIGIN, Vec3, unit_pull};
+
+/// Adds the mutual pull between two different groups of bodies.
 ///
-/// This is plain direct summation (see [`crate::direct`]) over two groups of
-/// bodies, with no approximation. A source at exactly a target's position is
-/// skipped, which is how a leaf's bodies avoid pulling on themselves when the
-/// source and target group are the same.
+/// Adds to `out_a[i]` the acceleration of `bodies_a[i]` caused by every body in
+/// `bodies_b`, and to `out_b[j]` the acceleration of `bodies_b[j]` caused by every
+/// body in `bodies_a`. This is plain direct summation (see [`crate::direct`]), with
+/// no approximation.
+///
+/// Each pair is worked out once and used for both bodies (Newton's third law: the
+/// two pulls are equal and opposite forces, so they differ only in sign and in the
+/// mass of the body being pulled). That halves the work compared with summing each
+/// group's pull from the other separately.
+///
+/// The groups must not share a body: a body at the same position as one in the
+/// other group would give a non-finite pull. For one group against itself use
+/// [`particle_within`].
 ///
 /// # Panics
-/// If `targets` and `out` differ in length.
-pub fn particle_to_particle(targets: &[&Body], sources: &[&Body], out: &mut [Vec3]) {
-    assert_eq!(
-        targets.len(),
-        out.len(),
-        "accumulation list must be same length as target list"
-    );
-    for (target, slot) in targets.iter().zip(out.iter_mut()) {
-        let acc: Vec3 = calculate_acceleration_from_system(sources.iter().copied(), &target.pos);
-        for (slot_elem, ae) in slot.iter_mut().zip(acc) {
-            *slot_elem += ae;
+/// If `out_a` differs in length from `bodies_a`, or `out_b` from `bodies_b`.
+pub fn particle_to_particle(
+    bodies_a: &[&Body],
+    bodies_b: &[&Body],
+    out_a: &mut [Vec3],
+    out_b: &mut [Vec3],
+) {
+    assert_eq!(bodies_a.len(), out_a.len());
+    assert_eq!(bodies_b.len(), out_b.len());
+
+    for i in 0..bodies_a.len() {
+        let body_a: &Body = bodies_a[i];
+        let mut on_a: Vec3 = ORIGIN;
+
+        for j in 0..bodies_b.len() {
+            let body_b: &Body = bodies_b[j];
+            let pull: Vec3 = unit_pull(from_fn(|i| body_b.pos[i] - body_a.pos[i]));
+
+            // on_a += body_b.mass * pull;
+            for (oa, p) in on_a.iter_mut().zip(pull) {
+                *oa += body_b.mass * p;
+            }
+            // out_b[j] -= body_a.mass * pull;
+            for (ob, p) in out_b[j].iter_mut().zip(pull) {
+                *ob -= body_a.mass * p;
+            }
+        }
+        // out_a[i] += on_a;
+        for (oai, oa) in out_a[i].iter_mut().zip(on_a) {
+            *oai += oa;
+        }
+    }
+}
+
+/// Adds the mutual pull between every pair of bodies within one group.
+///
+/// Adds to `out[i]` the acceleration of `bodies[i]` caused by every other body in
+/// `bodies`. Each unordered pair is visited once and updates both bodies, as in
+/// [`particle_to_particle`]. A body never pulls on itself because the loop skips
+/// `j == i` by index, not by position, so two distinct bodies at exactly the same
+/// position would give a non-finite pull.
+///
+/// This is separate from [`particle_to_particle`] because that function would need
+/// the same slice as both outputs, which Rust does not allow.
+///
+/// # Panics
+/// If `out` differs in length from `bodies`.
+pub fn particle_within(bodies: &[&Body], out: &mut [Vec3]) {
+    assert_eq!(bodies.len(), out.len());
+
+    for i in 0..bodies.len() {
+        let a: &Body = bodies[i];
+        let mut sum_on_a: Vec3 = ORIGIN;
+
+        for j in (i + 1)..bodies.len() {
+            let b: &Body = bodies[j];
+            let sep: Vec3 = from_fn(|dim| b.pos[dim] - a.pos[dim]);
+            let pull: Vec3 = unit_pull(sep);
+
+            for (soa, p) in sum_on_a.iter_mut().zip(pull) {
+                *soa += b.mass * p;
+            }
+
+            for (oj, p) in out[j].iter_mut().zip(pull) {
+                *oj -= a.mass * p;
+            }
+        }
+        for (oi, soa) in out[i].iter_mut().zip(sum_on_a) {
+            *oi += soa;
         }
     }
 }

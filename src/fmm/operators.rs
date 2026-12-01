@@ -11,7 +11,7 @@
 //! | [`multipole_to_local`]                  | M2L  | mass distribution of a source | field over a far target cell   |
 //! | [`local_to_local`]                      | L2L  | field of a parent             | the same field, about a child  |
 //! | [`local_to_particle`]                   | L2P  | field of a leaf               | acceleration of each body      |
-//! | [`particle_to_particle`]                | P2P  | bodies of a near leaf         | their direct pull on targets   |
+//! | [`particle_to_particle`]                | P2P  | bodies of two near leaves     | their pull on each other       |
 //!
 //! Operators that move an expansion to a new center take a `shift` vector, and
 //! the direction matters. For M2M, `shift` is the old center minus the new one;

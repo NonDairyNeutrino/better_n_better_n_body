@@ -2,6 +2,8 @@
 //! force law [`gravity`], and a small reproducible random number generator.
 mod body;
 mod system;
+use std::array::from_fn;
+
 pub use body::Body;
 pub use system::System;
 
@@ -24,15 +26,31 @@ pub const ORIGIN: Vec3 = [0.0_f64, 0.0_f64, 0.0_f64];
 ///
 /// If `pos` is exactly the object's position the result is not finite, so
 /// callers skip a body's pull on itself before calling this.
+///
+/// This is `object.mass` times [`unit_pull`] of the displacement.
 pub fn gravity(object: &Body, pos: &Vec3) -> Vec3 {
-    let strength: f64 = G * object.mass / object.distance(pos).powi(3); // 3 is on purpose
-    let mut grav: Vec3 = [0.0_f64, 0.0_f64, 0.0_f64];
-
-    for dim in 0..grav.len() {
-        grav[dim] = strength * (object.pos[dim] - pos[dim]);
-    }
-
+    let sep: Vec3 = from_fn(|i| object.pos[i] - pos[i]);
+    let pull: Vec3 = unit_pull(sep);
+    let grav: Vec3 = from_fn(|i| object.mass * pull[i]);
     return grav;
+}
+
+/// The acceleration that a source of mass 1 causes, given the displacement `d`
+/// from the point being pulled to the source.
+///
+/// It points along `d` and has size `G / r^2`, where `r = |d|`. Multiplying by a
+/// source's mass gives [`gravity`]. It is written with `1 / r` computed once, so
+/// it costs one square root and one division. The pull on the other body of a
+/// pair is the same vector with the opposite sign, which lets P2P work out each
+/// pair once.
+///
+/// If `d` is zero the result is not finite.
+pub fn unit_pull(d: Vec3) -> Vec3 {
+    let r2: f64 = d.iter().map(|e| e.powi(2)).sum::<f64>();
+    let inv_r: f64 = 1.0_f64 / r2.sqrt();
+    let dir: Vec3 = from_fn(|i| d[i] * inv_r);
+    let mag: f64 = G * inv_r * inv_r;
+    return from_fn(|i| mag * dir[i]);
 }
 
 // -------------------------------------------------------------------------------------RNG
